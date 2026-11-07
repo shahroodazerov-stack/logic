@@ -24,7 +24,6 @@ from check_submodules import safe_url
 from run_baseline import verify_fixture_transcript
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
-SOURCE_URL = "https://github.com/boop-bip80/LINUX-LOGIC-PRO.git"
 MIN_FIXTURE_TESTS = 96  # The independently accepted P002 fixture-suite baseline.
 
 
@@ -220,7 +219,7 @@ def checksums(output: Path) -> None:
 
 
 def run_campaign(source: Path, destination: Path, output: Path, commit: str, *,
-                 host_id: str = "a", url: str = SOURCE_URL, jobs: int = 12,
+                 host_id: str = "a", url: str | None = None, jobs: int = 12,
                  allow_local: bool = False) -> dict:
     validate_commit(commit)
     if host_id not in ("a", "b") or not 1 <= jobs <= 32:
@@ -231,11 +230,20 @@ def run_campaign(source: Path, destination: Path, output: Path, commit: str, *,
     paths = [source, destination, output]
     if any(a == b or a in b.parents or b in a.parents for i, a in enumerate(paths) for b in paths[i + 1:]):
         raise CampaignFailure("source, fresh clone and evidence directories must be separate and non-overlapping")
+    if url is None:
+        # The repository under test is the one whose origin produced this
+        # checkout. A predecessor or canonical URL would qualify another tree.
+        remote = subprocess.run(git("-C", str(source), "remote", "get-url", "origin"),
+                                capture_output=True, text=True, check=False,
+                                env=environment(allow_local=allow_local))
+        if remote.returncode or not remote.stdout.strip():
+            raise CampaignFailure("tested source has no readable origin URL; pass --repository-url")
+        url = remote.stdout.strip()
     # Refuse existing evidence instead of deleting it or accepting stale files.
     output.mkdir(parents=True, exist_ok=False)
     commands = Commands(output, allow_local=allow_local)
     summary = {"schema_version": 1, "phase": "P002", "result": "FAIL", "host_id": host_id,
-               "implementation_commit": commit, "failures": [], "ordinary_git_acquisition": True,
+               "implementation_commit": commit, "source_url": url, "failures": [], "ordinary_git_acquisition": True,
                "credential_or_reference_cache_used": False,
                "started_at": datetime.now(timezone.utc).isoformat()}
     try:
@@ -301,10 +309,13 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--host-id", choices=("a", "b"), required=True)
+    parser.add_argument("--repository-url", default=None,
+                        help="URL of the repository under test; defaults to the source origin")
     parser.add_argument("--jobs", type=int, default=12)
     args = parser.parse_args()
     try:
-        result = run_campaign(args.source, args.destination, args.output, args.commit, host_id=args.host_id, jobs=args.jobs)
+        result = run_campaign(args.source, args.destination, args.output, args.commit,
+                              host_id=args.host_id, url=args.repository_url, jobs=args.jobs)
     except (CampaignFailure, OSError, ValueError) as exc:
         print(f"P002 campaign setup failed: {exc}", file=sys.stderr)
         return 1

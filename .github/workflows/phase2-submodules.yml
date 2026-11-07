@@ -46,6 +46,7 @@ jobs:
           # It retains command exits and partial evidence on a failed gate.
           python3 -B tools/compat/logic-pro/run_submodule_campaign.py \
             --source "$GITHUB_WORKSPACE" \
+            --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
             --destination "$RUNNER_TEMP/p002-independent-clone-$P002_HOST_ID" \
             --output "$RUNNER_TEMP/p002-evidence" \
             --commit "$EXPECTED_ROOT_SHA" \
