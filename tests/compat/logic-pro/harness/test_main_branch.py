@@ -18,7 +18,7 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 REPOSITORY = "shahroodazerov-stack/logic"
-PREDECESSOR_REPOSITORY = "boop-bip80/LINUX-LOGIC-PRO"
+PREDECESSOR_REPOSITORY = "shahroodazerov-stack/logic"
 SOURCE = "a" * 40
 PUBLICATION = "b" * 40
 RUN_ID = 123456789
