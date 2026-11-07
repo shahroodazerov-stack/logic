@@ -34,6 +34,8 @@ jobs:
       - name: Run every P004 suite and print its measured count
         shell: bash
         run: |
+          # The runner invokes `bash -e`; keep going so every suite reports.
+          set +e
           set -uo pipefail
           status=0
           for suite in baseline submodules build harness evidence; do
