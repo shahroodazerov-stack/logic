@@ -267,6 +267,8 @@ def validate_lock(lock: dict, allow_local: bool) -> dict[str, dict]:
     if not isinstance(lock.get("root_gitmodules_blob_sha1"), str) or not SHA.fullmatch(lock["root_gitmodules_blob_sha1"]):
         raise LockFailure("lock must pin the complete root .gitmodules blob")
     safe_url(lock.get("root_origin"), allow_local=allow_local)
+    if "upstream_root_origin" in lock:
+        safe_url(lock["upstream_root_origin"], allow_local=allow_local)
     if any(type(lock.get(field)) is not int for field in ("expected_recursive_gitlinks", "expected_direct_gitlinks")):
         raise LockFailure("lock counts must be integers")
     entries = lock.get("submodules")

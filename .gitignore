@@ -78,6 +78,9 @@ debian/*.substvars
 .idea
 cmake-build-*
 
+# Project-scoped caches and downloads; never commit them.
+.cache/
+
 # Versioned compatibility probes; keep unrelated local tests/builds ignored.
 !/tests/
 /tests/*

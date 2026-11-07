@@ -49,8 +49,13 @@ def generate(root: Path, evidence: dict | None = None) -> dict:
             raise ValueError(f"unrepaired or unjustified root URL: {path}")
         safe_url(declared[path], allow_local=False)
 
-    root_origin = ("https://github.com/boop-bip80/LINUX-LOGIC-PRO.git" if current
-                   else "https://github.com/boop-bip80/MAC-OS-EMULATION.git")
+    if current:
+        # A repository migration must lock the origin Actions actually checks
+        # out. The canonical predecessor is recorded separately below.
+        root_origin = safe_url(inventory.git(root, "remote", "get-url", "origin").decode().strip(),
+                               allow_local=False)
+    else:
+        root_origin = "https://github.com/boop-bip80/MAC-OS-EMULATION.git"
     resolved_by_path = {".": root_origin}
     submodules = []
     for record in sorted(records, key=lambda item: (item["path"].count("/"), item["path"])):
@@ -84,6 +89,7 @@ def generate(root: Path, evidence: dict | None = None) -> dict:
             "expected_lfs_objects": len(objects), "lfs_repositories": repositories,
             "lfs_objects": objects, "submodules": submodules}
     if current:
+        lock["upstream_root_origin"] = "https://github.com/boop-bip80/LINUX-LOGIC-PRO.git"
         lock["source_provenance"] = {
             "historical_source_anchor": source_provenance.HISTORICAL_SOURCE_ANCHOR,
             "historical_acceptance_anchor": source_provenance.HISTORICAL_ACCEPTANCE_ANCHOR,
