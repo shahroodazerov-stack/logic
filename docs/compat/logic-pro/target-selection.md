@@ -23,7 +23,9 @@ No proprietary bundle is committed. The manifest contains paths, sizes, hashes a
 | APFS partition SHA-256 | `ba1842e3dde7699e215ab7388d755fe8656bac4ec65c318fb4e45fd00a5af02c` |
 | Tree SHA-256 | `c1df84cd41738576086bdbc90c96862eb09213632bd15a82ed2f5a7492f8be5a` |
 | Manifest | [`evidence/P005/macho-inventory.json`](evidence/P005/macho-inventory.json) |
-| Manifest SHA-256 | `fb6026419fcaf0b34fbc0e6fa986cacbde1bb2d458f201d6773d3d62c5f2cbe9` |
+| Manifest SHA-256 | `8c1cd928bc4cbc5e35af9ce8cdcf720a948f0b2684209163b7490dc47c7b56b7` |
+
+Every SHA-256 above is computed over the committed LF blob, never a CRLF working tree. [`.gitattributes`](../../../.gitattributes) forces `eol=lf` for the bound files, and `tools/compat/logic-pro/p005_pin.py --check` re-derives each digest from `git cat-file blob HEAD:<path>` in the P005 workflow, so a Windows checkout cannot silently pin a different digest.
 
 The main executable is `Logic Pro.app/Contents/MacOS/Logic Pro`:
 

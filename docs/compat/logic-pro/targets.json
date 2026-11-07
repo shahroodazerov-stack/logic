@@ -103,7 +103,7 @@
   "evidence": {
     "manifest": {
       "path": "docs/compat/logic-pro/evidence/P005/macho-inventory.json",
-      "sha256": "fb6026419fcaf0b34fbc0e6fa986cacbde1bb2d458f201d6773d3d62c5f2cbe9"
+      "sha256": "8c1cd928bc4cbc5e35af9ce8cdcf720a948f0b2684209163b7490dc47c7b56b7"
     },
     "candidate_comparison": {
       "path": "docs/compat/logic-pro/evidence/P005/candidate-comparison.json"

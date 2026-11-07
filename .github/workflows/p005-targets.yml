@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  P005_CONTRACT_SHA256: 26825be3accb2e92b751393a59e32960c12efa2b15de6239ad6d948b51326059
+  P005_CONTRACT_SHA256: aace882a022d3ac40b9044e546764778686b0f12ebbcdfbaedafabe28cb17f37
   P005_CHECKER_SHA256: 5790a7635a65491c0575f5034339ed00da9b3b9170163db10864e461acb10255
   PYTHONDONTWRITEBYTECODE: '1'
 
@@ -48,6 +48,10 @@ jobs:
           }
           echo "contract=$contract"
           echo "checker=$checker"
+
+      - name: Prove every pinned hash is the committed LF blob
+        shell: bash
+        run: python3 -B tools/compat/logic-pro/p005_pin.py --check --source head
 
       - name: Run the fail-closed P005 criteria
         id: gate

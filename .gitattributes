@@ -1,0 +1,11 @@
+# Byte-hashed gate and evidence files are hashed with SHA-256. Git stores them
+# with LF; force LF on checkout too, so hashing a Windows working tree cannot
+# produce a different digest than the committed blob (the P005 manifest defect).
+docs/compat/logic-pro/*.json text eol=lf
+docs/compat/logic-pro/**/*.json text eol=lf
+docs/compat/logic-pro/*.md text eol=lf
+docs/compat/logic-pro/**/*.md text eol=lf
+tools/compat/logic-pro/*.py text eol=lf
+tools/compat/logic-pro/**/*.py text eol=lf
+tools/compat/logic-pro/*.sh text eol=lf
+.github/workflows/*.yml text eol=lf

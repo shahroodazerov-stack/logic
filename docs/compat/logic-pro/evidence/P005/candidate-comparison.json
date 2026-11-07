@@ -53,7 +53,7 @@
   },
   "evidence": {
     "manifest": "docs/compat/logic-pro/evidence/P005/macho-inventory.json",
-    "manifest_sha256": "fb6026419fcaf0b34fbc0e6fa986cacbde1bb2d458f201d6773d3d62c5f2cbe9",
+    "manifest_sha256": "8c1cd928bc4cbc5e35af9ce8cdcf720a948f0b2684209163b7490dc47c7b56b7",
     "artifact_sha256": "43346497170e233d2f0d3f62b81e05caa608c32c3dddc0f5004ac7d0026ef1b2",
     "artifact_size_bytes": 1731643233
   },
