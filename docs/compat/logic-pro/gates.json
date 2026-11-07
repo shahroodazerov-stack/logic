@@ -2,7 +2,7 @@
   "schema_version": 1,
   "phase": "P004",
   "repository": "shahroodazerov-stack/logic",
-  "predecessor_repository": "boop-bip80/LINUX-LOGIC-PRO",
+  "predecessor_repository": "shahroodazerov-stack/logic",
   "predecessor_phases": [
     "P001",
     "P002",
