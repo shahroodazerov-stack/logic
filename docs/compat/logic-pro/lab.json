@@ -1,0 +1,124 @@
+{
+  "schema_version": "darling.p006.lab.v1",
+  "phase": "P006",
+  "status": "not-collected",
+  "captured": false,
+  "reason": "No owner-controlled Intel Mac with macOS 14.4 or later and Logic Pro 11.2.2 (6387) has been made available to this project. No hardware fact, benchmark, launch timing, workload observation or operator identity is asserted.",
+  "required_before_capture": [
+    "Owner authorization to use the reference Mac for this compatibility audit.",
+    "Cold-launch and project-open evidence sufficient to clear the P005 reference-intel-launch criterion.",
+    "The frozen P006 workload contract and its four fixture hashes.",
+    "An operator name that is safe to publish and a separate second operator or clean-session plan.",
+    "A pinned Sound Library inventory and one lab-approved Audio Unit if the plug-in workload is run."
+  ],
+  "target": {
+    "architecture": "x86_64",
+    "logic_version": "11.2.2",
+    "logic_build": "6387",
+    "minimum_macos": "14.4",
+    "distribution": "owner-supplied Mac App Store purchase"
+  },
+  "hardware": {
+    "status": "not-collected",
+    "model_identifier": null,
+    "cpu_brand": null,
+    "physical_cores": null,
+    "logical_cores": null,
+    "memory_bytes": null,
+    "gpu": null,
+    "boot_volume_free_bytes": null,
+    "power_source": null,
+    "low_power_mode": null,
+    "rosetta_translated": null,
+    "arm64_capable": null
+  },
+  "os": {
+    "status": "not-collected",
+    "product_version": null,
+    "product_version_extra": null,
+    "build": null,
+    "kernel": null
+  },
+  "application": {
+    "status": "not-collected",
+    "version": null,
+    "build": null,
+    "running_architecture": null,
+    "bundle_id": null,
+    "main_executable_sha256": null
+  },
+  "audio": {
+    "status": "not-collected",
+    "device_name": null,
+    "driver_bundle_id": null,
+    "driver_version": null,
+    "firmware_version": null,
+    "connection": null,
+    "aggregate_device": null,
+    "clock_source": null,
+    "project_sample_rate_hz": null,
+    "device_sample_rate_hz": null,
+    "bit_depth": null,
+    "io_buffer_samples": null,
+    "process_buffer_range": null,
+    "multithreading": null,
+    "software_monitoring": null,
+    "reported_roundtrip_ms": null
+  },
+  "midi": {
+    "status": "not-collected",
+    "interface": null,
+    "ports": null,
+    "mpe": null,
+    "controller_assignments": null
+  },
+  "display": {
+    "status": "not-collected",
+    "resolution_points": null,
+    "backing_scale": null,
+    "mode": null,
+    "refresh_hz": null,
+    "display_count": null,
+    "mirror": null,
+    "screenset": null,
+    "mixer_open": null,
+    "plugin_editors_open": null
+  },
+  "locale": {
+    "status": "not-collected",
+    "apple_locale": null,
+    "apple_languages": null,
+    "region": null,
+    "hour_cycle": null,
+    "measurement_system": null,
+    "logic_ui_language": null
+  },
+  "content": {
+    "status": "not-collected",
+    "library_bundle_present": null,
+    "library_path_redacted": null,
+    "installed_pack_ids": [],
+    "installed_pack_inventory_sha256": null,
+    "installed_pack_count": null,
+    "installed_pack_bytes": null,
+    "patch_id": null,
+    "loop_id": null,
+    "apple_loops_index_version": null,
+    "packs_referenced_by_session": null
+  },
+  "plugins": {
+    "status": "not-collected",
+    "hosting_model": null,
+    "inventory": [],
+    "approved_audio_unit": null
+  },
+  "privacy": {
+    "serial_number_recorded": false,
+    "hardware_uuid_recorded": false,
+    "apple_account_recorded": false,
+    "hostname_recorded": false,
+    "user_name_recorded": false,
+    "network_address_recorded": false,
+    "licensed_content_committed": false
+  }
+}

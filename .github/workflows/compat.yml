@@ -785,3 +785,110 @@ jobs:
             ${{ runner.temp }}/p004-gate/p004-report.md
           if-no-files-found: error
           retention-days: 90
+
+  # P006 is additive and independent. It never needs, gates, or changes the
+  # P004 jobs above; a P006 BLOCKED verdict must not be misread as a P004
+  # regression. The reference criteria stay BLOCKED until real Intel-Mac
+  # evidence exists, while altered workloads or invented records FAIL.
+  p006-reference-gate:
+    name: p006-reference-gate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      P006_CONTRACT_SHA256: 14edef587961f502f976ee07d75fbfddae8306eb6751e9a3e384d24b858c8d52
+      P006_CHECKER_SHA256: 83471142e822d5c1746f714a9621fc99e10b6ab8b8df4ab34e5ba1be9635eec8
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Checkout the exact tested revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Prove the contract and checker are the pinned reviewed bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          contract=$(sha256sum tests/compat/logic-pro/workloads/contract.json | cut -d' ' -f1)
+          checker=$(sha256sum tools/compat/logic-pro/check_p006.py | cut -d' ' -f1)
+          test "$contract" = "$P006_CONTRACT_SHA256" || {
+            echo "P006 contract bytes differ from the reviewed contract" >&2
+            exit 1
+          }
+          test "$checker" = "$P006_CHECKER_SHA256" || {
+            echo "P006 checker bytes differ from the reviewed checker" >&2
+            exit 1
+          }
+          echo "contract=$contract"
+          echo "checker=$checker"
+
+      - name: Prove altered or fabricated P006 evidence still fails closed
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/p006-gate"
+          python3 -B tools/compat/logic-pro/check_p006.py --self-test \
+            --output-json "$RUNNER_TEMP/p006-gate/self-test.json" \
+            > "$RUNNER_TEMP/p006-gate/self-test.stdout.json"
+          python3 - "$RUNNER_TEMP/p006-gate/self-test.json" <<'PY'
+          import json,pathlib,sys
+          report=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if report.get("status")!="PASS":
+              raise SystemExit("P006 negative controls did not reject every mutation")
+          for item in report.get("controls",[]):
+              print(item.get("id"), item.get("observed"), "PASS" if item.get("passed") else "FAIL")
+          PY
+
+      - name: Run the fail-closed P006 criteria
+        id: gate
+        shell: bash
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/p006-gate"
+          set +e
+          python3 -B tools/compat/logic-pro/check_p006.py \
+            --contract tests/compat/logic-pro/workloads/contract.json \
+            --evidence docs/compat/logic-pro/evidence/P006 \
+            --expected-contract-sha256 "$P006_CONTRACT_SHA256" \
+            --expected-checker-sha256 "$P006_CHECKER_SHA256" \
+            --repository "${{ github.repository }}" \
+            --commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --job "p006-reference-gate" \
+            --output-json "$RUNNER_TEMP/p006-gate/p006-report.json" \
+            --output-markdown "$RUNNER_TEMP/p006-gate/p006-report.md" \
+            > "$RUNNER_TEMP/p006-gate/stdout.json" 2> "$RUNNER_TEMP/p006-gate/stderr.txt"
+          status=$?
+          cat "$RUNNER_TEMP/p006-gate/stdout.json"
+          cat "$RUNNER_TEMP/p006-gate/stderr.txt" >&2
+          if [[ -f "$RUNNER_TEMP/p006-gate/p006-report.md" ]]; then
+            cat "$RUNNER_TEMP/p006-gate/p006-report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Preserve the full per-criterion report, including BLOCKED/FAIL
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p006-gate-${{ github.sha }}
+          path: ${{ runner.temp }}/p006-gate/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Enforce the gate verdict
+        if: always()
+        shell: bash
+        env:
+          GATE_STATUS: ${{ steps.gate.outputs.status }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GATE_STATUS:-}" ]]; then
+            echo "P006 gate did not produce a verdict" >&2
+            exit 1
+          fi
+          if [[ "$GATE_STATUS" != "0" ]]; then
+            echo "P006 gate returned $GATE_STATUS (0 PASS, 1 FAIL, 3 BLOCKED); see the p006-gate artifact" >&2
+            exit 1
+          fi

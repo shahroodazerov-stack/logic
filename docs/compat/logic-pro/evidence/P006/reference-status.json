@@ -1,0 +1,25 @@
+{
+  "schema_version": "darling.p006.reference-status.v1",
+  "phase": "P006",
+  "status": "BLOCKED",
+  "attempted": false,
+  "blocked_at": "reference-hardware",
+  "blocked_criteria": ["baseline-three-repeat-intel", "independent-reproduction"],
+  "reason": "No owner-controlled Intel Mac with macOS 14.4 or later and Logic Pro 11.2.2 (6387) is available. The static corpus can be evaluated, but no launch, project, audio, MIDI, plug-in or timing observation exists.",
+  "not_claimed": [
+    "No Intel baseline was measured.",
+    "No three-repeat semantic match was observed.",
+    "No metric range is published as a measurement.",
+    "No second operator or clean lab session reproduced anything.",
+    "No Logic Pro execution on the reference Mac or on Linux is claimed.",
+    "No Apple-silicon-only feature was tested; those are P069 obligations."
+  ],
+  "required_on_an_owner_controlled_intel_mac": [
+    "Record docs/compat/logic-pro/lab.json from the real machine without serial numbers, hardware UUIDs, Apple Account data, hostnames, user names or network addresses.",
+    "Run every workload in tests/compat/logic-pro/workloads/specs/ three times with the documented reset between runs.",
+    "Hash every transcript, input, export and screenshot; write reference-report.json with distinct run IDs, three samples per metric and the observed semantic digest.",
+    "Repeat the written procedure with a second operator or a clean lab session and write reproduction-report.json.",
+    "Re-run tools/compat/logic-pro/check_p006.py; the gate recomputes hashes, ranges, Intel eligibility and operator separation rather than trusting the claimed status."
+  ],
+  "remediation": "Provide owner-controlled Intel Mac access and authorization, then follow docs/compat/logic-pro/evidence/P006/README.md. Until then P006 remains BLOCKED for the baseline and reproduction criteria and cannot be accepted."
+}

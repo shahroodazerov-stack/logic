@@ -1,0 +1,196 @@
+[
+  {
+    "id": "W01-project-exchange",
+    "title": "Project creation, AAF export and AAF re-import",
+    "feature_categories": ["project-creation-exchange", "save-recovery"],
+    "fixtures": ["tone-1k-48k-2s", "c-major-120-midi"],
+    "preconditions": "Logic 11.2.2 cold launched on the recorded lab; Audio settings 48 kHz, 24-bit, 128-sample buffer; no cycle.",
+    "steps": [
+      "Create a new empty project and set Project Settings > Audio > Sample Rate to 48 kHz.",
+      "Create two audio tracks and one software-instrument track.",
+      "Place tone-1k-48k-2s at bar 1 on audio track 1 and again at bar 3 on audio track 2.",
+      "Import c-major-120-midi to the software-instrument track at bar 1.",
+      "Write a volume automation ramp from 0.0 dB at bar 1 to -6.0 dB at bar 5 on audio track 2.",
+      "Save the project as a folder named P006-W01, then record the package file list and each file SHA-256.",
+      "Choose File > Export > Project as AAF File with 48 kHz, 24-bit, WAVE, dither None, and save P006-W01.aaf.",
+      "Create a second empty project and choose File > Import > AAF, selecting P006-W01.aaf.",
+      "Record the imported audio-track count, region bar positions, and the volume automation on the second audio track."
+    ],
+    "expected_outputs": [
+      {"name": "aaf_file_created", "comparator": "file_exists", "expected": "P006-W01.aaf exists and is larger than 1024 bytes"},
+      {"name": "imported_audio_track_count", "comparator": "equals", "expected": 2},
+      {"name": "imported_region_positions", "comparator": "parse_shape", "expected": "Two audio regions start at bar 1 and bar 3 with 2.0-second durations"},
+      {"name": "imported_volume_automation", "comparator": "parse_shape", "expected": "The second audio track carries the 0.0 dB to -6.0 dB volume ramp"},
+      {"name": "midi_exchange_claim", "comparator": "equals", "expected": "not claimed; the AAF round trip is asserted for audio tracks only"}
+    ],
+    "reset": {
+      "instructions": "Delete both project folders and P006-W01.aaf, empty Trash, and remove any media copied into the shared project area.",
+      "verification": "Both project folders and the AAF file are absent; a new empty project opens with no missing-media dialog."
+    },
+    "determinism": "structural"
+  },
+  {
+    "id": "W02-track-channel-strips",
+    "title": "Track types and Mixer channel-strip assignment",
+    "feature_categories": ["track-channel-strip-types"],
+    "fixtures": [],
+    "preconditions": "Empty project at 48 kHz; Mixer visible.",
+    "steps": [
+      "Create one audio track, one software-instrument track, one external-MIDI track, and one folder track.",
+      "Open the Mixer and record every channel strip name and track assignment.",
+      "Select the folder track and record whether it is assigned to a channel strip.",
+      "Create a summing track stack containing the audio and software-instrument tracks.",
+      "Record the stack main track and the child track routing.",
+      "Delete the stack, then delete all four tracks."
+    ],
+    "expected_outputs": [
+      {"name": "track_count", "comparator": "equals", "expected": 4},
+      {"name": "channel_strip_count", "comparator": "equals", "expected": 3},
+      {"name": "folder_track_channel_strip", "comparator": "equals", "expected": "absent"},
+      {"name": "summing_stack_routing", "comparator": "parse_shape", "expected": "The stack main track routes both child tracks and the children expose no independent output destination"}
+    ],
+    "reset": {
+      "instructions": "Close the project without saving and create a new empty project.",
+      "verification": "The new project contains zero tracks and the Mixer shows no channel strips."
+    },
+    "determinism": "deterministic"
+  },
+  {
+    "id": "W03-recording",
+    "title": "Two-take cycle recording through a digital loopback",
+    "feature_categories": ["recording", "realtime-operation"],
+    "fixtures": ["tone-1k-48k-2s"],
+    "preconditions": "tone-1k-48k-2s routed to input 1 by a documented digital loopback; audio track record-enabled; metronome on; cycle bars 1 through 3; 48 kHz, 24-bit, 128-sample buffer.",
+    "steps": [
+      "Create one audio track, set its input to input 1, and enable record.",
+      "Set the cycle range to bars 1 through 3 and enable cycle.",
+      "Start recording, complete two full passes, and stop.",
+      "Open the take folder and record the take count.",
+      "Record the region start bar and duration in seconds.",
+      "Measure the peak sample level of each take with an offline analyzer.",
+      "Disable record and cycle."
+    ],
+    "expected_outputs": [
+      {"name": "take_folder_count", "comparator": "equals", "expected": 1},
+      {"name": "take_count", "comparator": "equals", "expected": 2},
+      {"name": "region_duration_seconds", "comparator": "numeric_within", "expected": 4.0, "tolerance": 0.04},
+      {"name": "take_peak_dbfs", "comparator": "numeric_within", "expected": -18.0, "tolerance": 0.2},
+      {"name": "overload_dialog", "comparator": "equals", "expected": "absent"}
+    ],
+    "reset": {
+      "instructions": "Delete the take folder and recorded audio files, disable record and cycle, and revert the project to its saved state.",
+      "verification": "The project contains no audio regions and the record button is not armed."
+    },
+    "determinism": "measured"
+  },
+  {
+    "id": "W04-playback",
+    "title": "Cycle playback, solo, mute and locate",
+    "feature_categories": ["playback", "realtime-operation"],
+    "fixtures": ["tone-1k-48k-2s", "click-120-48k-2s"],
+    "preconditions": "W01 project reopened; audio track 1 carries tone-1k-48k-2s at bar 1 and audio track 2 carries click-120-48k-2s at bar 1; output routed to the recorded device.",
+    "steps": [
+      "Set the cycle range to bars 1 through 3 and enable cycle.",
+      "Start playback at bar 1 and observe the playhead for two laps.",
+      "Record the bar at which the playhead wraps.",
+      "Solo audio track 1 and record the meter state of audio track 2.",
+      "Mute audio track 2, clear solo, and record the meter state of audio track 2.",
+      "Locate to bar 3 while stopped and record the playhead position.",
+      "Stop playback, disable cycle, and clear solo and mute."
+    ],
+    "expected_outputs": [
+      {"name": "cycle_wrap", "comparator": "equals", "expected": "playhead wraps from bar 3 to bar 1"},
+      {"name": "muted_track_meter", "comparator": "equals", "expected": "minus infinity"},
+      {"name": "locate_bar", "comparator": "equals", "expected": 3},
+      {"name": "transport_error_dialog", "comparator": "equals", "expected": "absent"}
+    ],
+    "reset": {
+      "instructions": "Disable cycle, clear solo and mute, and return the playhead to bar 1.",
+      "verification": "No track is soloed or muted and the cycle button is off."
+    },
+    "determinism": "deterministic"
+  },
+  {
+    "id": "W05-editing",
+    "title": "Split, trim, fade and duplicate an audio region",
+    "feature_categories": ["editing"],
+    "fixtures": ["tone-1k-48k-2s"],
+    "preconditions": "One audio track with tone-1k-48k-2s starting at bar 1; Flex Time off; snap to bar.",
+    "steps": [
+      "Select the region and split it at 1.0 second.",
+      "Trim the right edge of the second region to 2.0 seconds total project length.",
+      "Apply a 200 ms fade-in to the first region.",
+      "Duplicate the second region and place the copy at bar 3.",
+      "Record region count, each region start and duration, and the fade length.",
+      "Undo the duplicate once and record the region count."
+    ],
+    "expected_outputs": [
+      {"name": "region_count_after_duplicate", "comparator": "equals", "expected": 3},
+      {"name": "first_region_duration_seconds", "comparator": "numeric_within", "expected": 1.0, "tolerance": 0.001},
+      {"name": "second_region_duration_seconds", "comparator": "numeric_within", "expected": 1.0, "tolerance": 0.001},
+      {"name": "fade_length_ms", "comparator": "equals", "expected": 200},
+      {"name": "region_count_after_undo", "comparator": "equals", "expected": 2},
+      {"name": "flex_time", "comparator": "equals", "expected": "off"}
+    ],
+    "reset": {
+      "instructions": "Revert the project to its saved state and delete any rendered fade preview files.",
+      "verification": "The track contains exactly one 2.0-second region starting at bar 1."
+    },
+    "determinism": "deterministic"
+  },
+  {
+    "id": "W06-midi",
+    "title": "MIDI import, quantize and re-export",
+    "feature_categories": ["midi"],
+    "fixtures": ["c-major-120-midi"],
+    "preconditions": "One software-instrument track with a stock instrument loaded; project tempo 120 BPM; 480 PPQ.",
+    "steps": [
+      "Import c-major-120-midi at bar 1.",
+      "Open the Piano Roll and record the four note pitches and start ticks.",
+      "Apply 1/16-note quantize with 100 percent strength.",
+      "Open the Event List and record each note start tick.",
+      "Select the region and choose File > Export > Selection as MIDI File.",
+      "Parse the exported file and record its format, PPQ, note count, and note ticks."
+    ],
+    "expected_outputs": [
+      {"name": "note_pitches", "comparator": "equals", "expected": [60, 62, 64, 67]},
+      {"name": "note_start_ticks", "comparator": "equals", "expected": [0, 480, 960, 1440]},
+      {"name": "exported_format", "comparator": "equals", "expected": 1},
+      {"name": "exported_ppq", "comparator": "equals", "expected": 480},
+      {"name": "exported_note_count", "comparator": "equals", "expected": 4},
+      {"name": "exported_note_ticks", "comparator": "equals", "expected": [0, 480, 960, 1440]}
+    ],
+    "reset": {
+      "instructions": "Delete the imported and exported MIDI files and remove the instrument region.",
+      "verification": "The project contains no MIDI regions and the exported file is absent."
+    },
+    "determinism": "deterministic"
+  },
+  {
+    "id": "W07-stock-instruments-effects",
+    "title": "Stock instrument, Channel EQ and Compressor bypass comparison",
+    "feature_categories": ["stock-instruments-effects"],
+    "fixtures": ["tone-1k-48k-2s"],
+    "preconditions": "One software-instrument track with ES2 loaded; one audio track with tone-1k-48k-2s; Channel EQ and Compressor available as built-in plug-ins.",
+    "steps": [
+      "Insert Channel EQ on the audio track and set band 1 to +6.0 dB at 100 Hz with the other bands flat.",
+      "Insert the Compressor after Channel EQ and choose the default Platinum Digital preset with no gain reduction.",
+      "Bounce the 2.0-second region offline with both plug-ins bypassed to W07-bypassed.wav.",
+      "Enable both plug-ins and bounce the same range to W07-active.wav.",
+      "Measure the 100 Hz component and the 1 kHz component in both files with an offline analyzer.",
+      "Record each insert's category and slot position.",
+      "Remove both inserts and delete the bounces."
+    ],
+    "expected_outputs": [
+      {"name": "insert_slots", "comparator": "parse_shape", "expected": "Channel EQ then Compressor on the audio channel strip"},
+      {"name": "hundred_hz_delta_db", "comparator": "numeric_within", "expected": 6.0, "tolerance": 0.2},
+      {"name": "one_khz_delta_db", "comparator": "numeric_within", "expected": 0.0, "tolerance": 0.2},
+      {"name": "bounce_duration_seconds", "comparator": "numeric_within", "expected": 2.0, "tolerance": 0.04}
+    ],
+    "reset": {
+      "instructions": "Remove all inserted plug-ins and delete W07-bypassed.wav and W07-active.wav.",
+      "verification": "The audio channel strip has no inserts and neither bounce file exists."
+    },
+    "determinism": "measured"
+  }
+]

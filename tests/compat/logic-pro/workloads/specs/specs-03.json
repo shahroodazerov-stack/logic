@@ -1,0 +1,176 @@
+[
+  {
+    "id": "W14-export",
+    "title": "Offline PCM, MP3 and M4A bounce plus track stems",
+    "feature_categories": ["export"],
+    "fixtures": ["tone-1k-48k-2s"],
+    "preconditions": "W01 project at 48 kHz; output 1-2 stereo; no muted tracks; bounce range bars 1 through 5.",
+    "steps": [
+      "Choose File > Bounce > Project or Section and set the mode to Offline.",
+      "Enable PCM 48 kHz 24-bit WAVE, MP3 256 kbps, and M4A AAC 256 kbps destinations.",
+      "Bounce to files named P006-W14-pcm.wav, P006-W14.mp3 and P006-W14.m4a.",
+      "Record each file's channel count, sample rate, and duration with an offline analyzer.",
+      "Choose File > Export > Tracks as Audio Files and export all unmuted tracks as 48 kHz 24-bit WAVE.",
+      "Record the stem count and compare each stem duration with the project range.",
+      "Delete all bounce and stem files."
+    ],
+    "expected_outputs": [
+      {"name": "bounce_file_count", "comparator": "equals", "expected": 3},
+      {"name": "pcm_channels", "comparator": "equals", "expected": 2},
+      {"name": "pcm_sample_rate", "comparator": "equals", "expected": 48000},
+      {"name": "pcm_duration_seconds", "comparator": "numeric_within", "expected": 8.0, "tolerance": 0.04},
+      {"name": "mp3_created", "comparator": "file_exists", "expected": "P006-W14.mp3 exists and is larger than 4096 bytes"},
+      {"name": "m4a_created", "comparator": "file_exists", "expected": "P006-W14.m4a exists and is larger than 4096 bytes"},
+      {"name": "stem_count", "comparator": "equals", "expected": 3},
+      {"name": "pcm_level_delta_db", "comparator": "numeric_within", "expected": 0.0, "tolerance": 0.2}
+    ],
+    "reset": {
+      "instructions": "Delete every bounce and stem file and reset the bounce range to the full project.",
+      "verification": "No P006-W14 audio files exist and the Bounce dialog shows its default range."
+    },
+    "determinism": "measured"
+  },
+  {
+    "id": "W15-video-scoring",
+    "title": "Movie import, scene markers and MusicXML score export",
+    "feature_categories": ["video-scoring"],
+    "fixtures": ["reference-2s-25fps-movie", "c-major-120-midi"],
+    "preconditions": "Project at 25 fps, 120 BPM, 48 kHz; movie and MIDI fixtures available.",
+    "steps": [
+      "Choose File > Import and add reference-2s-25fps-movie; confirm the Movie track appears.",
+      "Import c-major-120-midi to a software-instrument track at bar 1.",
+      "Add scene markers at 0:00.500 and 0:01.500.",
+      "Open the Score editor for the MIDI region and record the displayed clef and note count.",
+      "Choose File > Export > Score as MusicXML and save P006-W15.xml.",
+      "Parse the MusicXML and record its part count and note count.",
+      "Remove the movie, markers, and MIDI region."
+    ],
+    "expected_outputs": [
+      {"name": "movie_track_present", "comparator": "equals", "expected": true},
+      {"name": "marker_count", "comparator": "equals", "expected": 2},
+      {"name": "marker_positions", "comparator": "equals", "expected": ["0:00.500", "0:01.500"]},
+      {"name": "musicxml_part_count", "comparator": "equals", "expected": 1},
+      {"name": "musicxml_note_count", "comparator": "equals", "expected": 4},
+      {"name": "video_recording_claim", "comparator": "equals", "expected": "not claimed; Logic does not record or edit video"}
+    ],
+    "reset": {
+      "instructions": "Delete the movie track, markers, MIDI region, and P006-W15.xml.",
+      "verification": "The project contains no movie or markers and the XML file is absent."
+    },
+    "determinism": "structural"
+  },
+  {
+    "id": "W16-surround-spatial",
+    "title": "5.1 bounce and Dolby Atmos ADM BWF export",
+    "feature_categories": ["surround-spatial"],
+    "fixtures": ["tone-1k-48k-2s"],
+    "preconditions": "New surround project set to 5.1; three mono audio tracks carrying tone-1k-48k-2s; Spatial Audio monitoring available.",
+    "steps": [
+      "Create a 5.1 surround project at 48 kHz and add three mono audio tracks.",
+      "Place tone-1k-48k-2s on each track and pan the tracks left, center, and right.",
+      "Bounce bars 1 through 3 offline to P006-W16-5-1.wav.",
+      "Record the bounce channel count with an offline analyzer.",
+      "Choose File > Export > Project as Spatial Audio and export Dolby Atmos ADM BWF to P006-W16.adm.bwf.",
+      "Record whether the ADM file exists and can be selected by File > Import > Create Project from ADM BWF.",
+      "Delete both exports and close the project without saving."
+    ],
+    "expected_outputs": [
+      {"name": "surround_bounce_channels", "comparator": "equals", "expected": 6},
+      {"name": "surround_bounce_sample_rate", "comparator": "equals", "expected": 48000},
+      {"name": "adm_bwf_created", "comparator": "file_exists", "expected": "P006-W16.adm.bwf exists and is larger than 1024 bytes"},
+      {"name": "adm_reimport_selectable", "comparator": "equals", "expected": true},
+      {"name": "monitoring_format_changes_export", "comparator": "equals", "expected": false}
+    ],
+    "reset": {
+      "instructions": "Delete both exports, close the project without saving, and restore the default stereo project setting.",
+      "verification": "Neither export exists and the next new project opens in stereo."
+    },
+    "determinism": "structural"
+  },
+  {
+    "id": "W17-version-specific",
+    "title": "Logic 11.2.2 feature inventory and Intel applicability",
+    "feature_categories": ["version-specific"],
+    "fixtures": [],
+    "preconditions": "Logic 11.2.2 build 6387 on the recorded Intel lab; feature inventory from docs/compat/logic-pro/target-selection.md available.",
+    "steps": [
+      "Open the New Track dialog and record whether Session Player tracks are offered.",
+      "Open the plug-in menu and record whether Quantec Room Simulator is available.",
+      "Open the MIDI recording settings and record whether Flashback Capture is available.",
+      "Attempt to insert ChromaGlow and record the visible result.",
+      "Attempt to use Stem Splitter and record the visible result and the number of stems offered.",
+      "Open Mastering Assistant and record which character presets are offered.",
+      "Record every unavailable item as not applicable with the vendor restriction reference, not as a failure."
+    ],
+    "expected_outputs": [
+      {"name": "session_player_available", "comparator": "equals", "expected": true},
+      {"name": "quantec_room_simulator_available", "comparator": "equals", "expected": true},
+      {"name": "flashback_capture_available", "comparator": "equals", "expected": true},
+      {"name": "chromaglow_intel_state", "comparator": "equals", "expected": "unavailable on Intel; recorded not applicable"},
+      {"name": "stem_splitter_intel_state", "comparator": "equals", "expected": "unavailable on Intel; recorded not applicable"},
+      {"name": "mastering_character_presets_intel_state", "comparator": "equals", "expected": "Apple-silicon-only presets unavailable; recorded not applicable"},
+      {"name": "arm_pass_claimed", "comparator": "equals", "expected": false}
+    ],
+    "reset": {
+      "instructions": "Close the project without saving and restore any plug-in enable state changed during inspection.",
+      "verification": "No project remains open and the Plug-in Manager matches its pre-run state."
+    },
+    "determinism": "structural"
+  },
+  {
+    "id": "W18-project-integrity",
+    "title": "Project package relocation and media integrity",
+    "feature_categories": ["project-integrity", "save-recovery"],
+    "fixtures": ["tone-1k-48k-2s", "click-120-48k-2s"],
+    "preconditions": "W01 project saved as a folder with both audio fixtures and the MIDI fixture consolidated inside the package.",
+    "steps": [
+      "Record the sorted relative-path and SHA-256 list for every file in the project package.",
+      "Copy the package to a second APFS volume and compute the same list.",
+      "Open the copied package and record any missing-media dialog.",
+      "Play bars 1 through 5 and record whether both audio regions and the MIDI region sound.",
+      "Rename one media file inside the package and reopen the project, then record the missing-media dialog.",
+      "Restore the original file name and reopen the project.",
+      "Record the package file list again and compare it with the first list."
+    ],
+    "expected_outputs": [
+      {"name": "relocated_file_list_match", "comparator": "equals", "expected": true},
+      {"name": "missing_media_after_relocation", "comparator": "equals", "expected": "absent"},
+      {"name": "missing_media_after_rename", "comparator": "parse_shape", "expected": "a missing-media dialog names the renamed file"},
+      {"name": "file_list_after_restore", "comparator": "equals", "expected": "matches the initial sorted path and hash list"},
+      {"name": "silent_region", "comparator": "equals", "expected": "absent"}
+    ],
+    "reset": {
+      "instructions": "Delete the relocated copy and restore the original project package and media names.",
+      "verification": "The original package opens with no missing media and the copied package is absent."
+    },
+    "determinism": "deterministic"
+  },
+  {
+    "id": "W19-realtime-operation",
+    "title": "Sixteen-track real-time playback at a 128-sample buffer",
+    "feature_categories": ["realtime-operation", "playback"],
+    "fixtures": ["tone-1k-48k-2s", "c-major-120-midi"],
+    "preconditions": "48 kHz, 128-sample I/O buffer, Process Buffer Range Large, Multithreading Playback and Live Tracks; output device recorded.",
+    "steps": [
+      "Create sixteen audio tracks and place tone-1k-48k-2s on each at bar 1.",
+      "Create one software-instrument track with a stock instrument and one MIDI region using c-major-120-midi.",
+      "Route all tracks to Output 1-2 and set the master fader to 0.0 dB.",
+      "Play from bar 1 for 120 seconds with Cycle off.",
+      "Record the overload count, processing-thread peak percentage, and peak resident memory.",
+      "Repeat the 120-second playback twice, resetting the transport and meters between runs.",
+      "Stop playback and leave all tracks unchanged."
+    ],
+    "expected_outputs": [
+      {"name": "overload_count", "comparator": "equals", "expected": 0},
+      {"name": "processing_thread_peak_percent", "comparator": "numeric_within", "expected": 80.0, "tolerance": 0.0},
+      {"name": "playback_duration_seconds", "comparator": "numeric_within", "expected": 120.0, "tolerance": 1.0},
+      {"name": "repeat_count", "comparator": "equals", "expected": 3},
+      {"name": "transport_error_dialog", "comparator": "equals", "expected": "absent"}
+    ],
+    "reset": {
+      "instructions": "Stop playback, clear the meters, and close the project without saving.",
+      "verification": "The transport is stopped, no overload indicator is lit, and no project remains open."
+    },
+    "determinism": "measured"
+  }
+]

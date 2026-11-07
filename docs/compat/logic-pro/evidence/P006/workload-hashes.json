@@ -1,0 +1,46 @@
+{
+  "schema_version": "darling.p006.workload-hashes.v1",
+  "phase": "P006",
+  "contract_sha256": "14edef587961f502f976ee07d75fbfddae8306eb6751e9a3e384d24b858c8d52",
+  "spec_files": [
+    {
+      "path": "specs/specs-01.json",
+      "sha256": "32a6a940affbc64fe6084d31a0f1fc8f8f52f70d3064d69238f1cf609f8d7075"
+    },
+    {
+      "path": "specs/specs-02.json",
+      "sha256": "e20932f2a32cc9e65912193d80bb09c63f9e88e65ec7ff221b8d3d672810d44d"
+    },
+    {
+      "path": "specs/specs-03.json",
+      "sha256": "629817fbf27c7a53fbcff9c763daf48fc6b9991b06b1180aecb342d52a59a1a8"
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "tone-1k-48k-2s",
+      "path": "tests/compat/logic-pro/workloads/fixtures/tone_1k_48k_2s.wav",
+      "sha256": "7d4122a2695744413b9f0336f767a903a73118df842575d3d1f6c9b5141c7d22",
+      "bytes": 384044
+    },
+    {
+      "id": "click-120-48k-2s",
+      "path": "tests/compat/logic-pro/workloads/fixtures/click_120_48k_2s.wav",
+      "sha256": "55e85bb6eac4f31f98568309bf1af49e6b1db982b975533db69a06c543a2ece3",
+      "bytes": 192044
+    },
+    {
+      "id": "c-major-120-midi",
+      "path": "tests/compat/logic-pro/workloads/fixtures/c_major_120.mid",
+      "sha256": "9ed4048a8063852be4a321efc382143c6abc99e5dac17a0615d1c3492758eb92",
+      "bytes": 69
+    },
+    {
+      "id": "reference-2s-25fps-movie",
+      "path": "tests/compat/logic-pro/workloads/fixtures/reference_2s_25fps.mp4",
+      "sha256": "041e67ea4ac335115262a04a37aca5cf46706290fe5164a1f94c31603b1c65b9",
+      "bytes": 187308
+    }
+  ],
+  "workload_count": 19
+}

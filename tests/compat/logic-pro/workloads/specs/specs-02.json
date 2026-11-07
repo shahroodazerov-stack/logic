@@ -1,0 +1,164 @@
+[
+  {
+    "id": "W08-automation",
+    "title": "Volume automation ramp and Read-mode bounce",
+    "feature_categories": ["automation"],
+    "fixtures": ["tone-1k-48k-2s"],
+    "preconditions": "One audio track with tone-1k-48k-2s; automation visible; volume parameter in Read mode.",
+    "steps": [
+      "Add a volume automation point at bar 1 with 0.0 dB.",
+      "Add a volume automation point at bar 3 with -20.0 dB.",
+      "Set the automation mode to Read.",
+      "Bounce the region offline to W08-automation.wav.",
+      "Measure RMS over four consecutive 0.5-second windows.",
+      "Record the automation point count and mode.",
+      "Delete the automation and the bounce."
+    ],
+    "expected_outputs": [
+      {"name": "automation_point_count", "comparator": "equals", "expected": 2},
+      {"name": "automation_mode", "comparator": "equals", "expected": "Read"},
+      {"name": "window_rms_order", "comparator": "parse_shape", "expected": "Four window RMS values strictly decrease from window 1 to window 4"},
+      {"name": "bounce_duration_seconds", "comparator": "numeric_within", "expected": 2.0, "tolerance": 0.04}
+    ],
+    "reset": {
+      "instructions": "Delete the volume automation lane and W08-automation.wav, then revert to the saved project.",
+      "verification": "No volume automation points remain and the bounce file is absent."
+    },
+    "determinism": "measured"
+  },
+  {
+    "id": "W09-routing",
+    "title": "Bus send, Aux return and summing stack",
+    "feature_categories": ["routing"],
+    "fixtures": ["tone-1k-48k-2s", "click-120-48k-2s"],
+    "preconditions": "Two audio tracks carrying the tone and click fixtures at bar 1; Mixer visible.",
+    "steps": [
+      "Set audio track 1 Send 1 destination to Bus 1 and its level to -6.0 dB.",
+      "Create Aux 1 with Bus 1 as input and insert Channel EQ.",
+      "Solo Aux 1 and record whether signal reaches its meter.",
+      "Create a summing track stack containing both audio tracks.",
+      "Record the stack main track output and both child routings.",
+      "Delete the stack, send, and Aux channel."
+    ],
+    "expected_outputs": [
+      {"name": "aux_input", "comparator": "equals", "expected": "Bus 1"},
+      {"name": "send_level_db", "comparator": "numeric_within", "expected": -6.0, "tolerance": 0.1},
+      {"name": "aux_meter_with_solo", "comparator": "parse_shape", "expected": "Aux 1 meter shows signal while the tone track plays"},
+      {"name": "summing_stack_children", "comparator": "equals", "expected": 2}
+    ],
+    "reset": {
+      "instructions": "Delete the summing stack, remove the send, and delete Aux 1.",
+      "verification": "The Mixer contains only the two audio tracks and no Bus 1 or Aux 1 strip."
+    },
+    "determinism": "deterministic"
+  },
+  {
+    "id": "W10-tempo",
+    "title": "Tempo change with MIDI and un-flexed audio",
+    "feature_categories": ["tempo"],
+    "fixtures": ["c-major-120-midi", "tone-1k-48k-2s"],
+    "preconditions": "One software-instrument region and one audio region, both starting at bar 1; Flex Time off on the audio track.",
+    "steps": [
+      "Open the Tempo track and confirm 120 BPM at bar 1.",
+      "Add a tempo event of 90 BPM at bar 3.",
+      "Record the Tempo List event count and values.",
+      "Record the MIDI region length in bars.",
+      "Record the audio region length in seconds.",
+      "Delete the 90 BPM tempo event."
+    ],
+    "expected_outputs": [
+      {"name": "tempo_event_count", "comparator": "equals", "expected": 2},
+      {"name": "tempo_values", "comparator": "equals", "expected": [120.0, 90.0]},
+      {"name": "midi_region_length_bars", "comparator": "equals", "expected": 4},
+      {"name": "audio_region_length_seconds", "comparator": "numeric_within", "expected": 2.0, "tolerance": 0.001},
+      {"name": "flex_time", "comparator": "equals", "expected": "off"}
+    ],
+    "reset": {
+      "instructions": "Delete the second tempo event and close the Tempo track.",
+      "verification": "The Tempo List contains one event at 120 BPM and the audio region is unchanged."
+    },
+    "determinism": "deterministic"
+  },
+  {
+    "id": "W11-sound-library",
+    "title": "Sound Library inventory and installed patch load",
+    "feature_categories": ["sound-library"],
+    "fixtures": [],
+    "preconditions": "The lab's pinned Sound Library manifest from docs/compat/logic-pro/lab.json is available; network access is off unless the operator explicitly authorizes an install.",
+    "steps": [
+      "Open Logic Pro > Sound Library > Manage Packs.",
+      "Record every installed pack name, status, and advertised size without downloading anything.",
+      "Compute the SHA-256 of the sorted installed-pack inventory.",
+      "Select one already-installed instrument patch named in the lab manifest and load it on a new software-instrument track.",
+      "Record the loaded patch name, plug-in name, and track count.",
+      "Drag one already-installed Apple Loop named in the lab manifest into the arrangement and record its bar length.",
+      "Remove the loop, delete the instrument track, and close Manage Packs."
+    ],
+    "expected_outputs": [
+      {"name": "installed_pack_inventory_sha256", "comparator": "equals", "expected": "matches the installed-pack list frozen in docs/compat/logic-pro/lab.json"},
+      {"name": "patch_loaded", "comparator": "parse_shape", "expected": "The patch name is the one named in the lab manifest and one software-instrument track exists"},
+      {"name": "loop_length_bars", "comparator": "numeric_within", "expected": 2, "tolerance": 0},
+      {"name": "download_attempted", "comparator": "equals", "expected": false}
+    ],
+    "reset": {
+      "instructions": "Remove the loop and instrument track; leave the installed pack set byte-identical to its pre-run inventory.",
+      "verification": "The installed-pack inventory hash is unchanged and the project has no added content."
+    },
+    "determinism": "structural"
+  },
+  {
+    "id": "W12-plugin-hosting",
+    "title": "Plug-in Manager scan, insert, copy and bypass",
+    "feature_categories": ["plugin-hosting"],
+    "fixtures": ["tone-1k-48k-2s"],
+    "preconditions": "One audio track with tone-1k-48k-2s; built-in Channel EQ available; one lab-approved Audio Unit recorded in docs/compat/logic-pro/lab.json.",
+    "steps": [
+      "Open Logic Pro > Settings > Plug-in Manager and record the Channel EQ and lab-approved Audio Unit validation states.",
+      "Insert Channel EQ on insert 1 and the lab-approved Audio Unit on insert 2 of the audio track.",
+      "Set Channel EQ band 1 to +3.0 dB at 200 Hz and record every visible parameter of the Audio Unit.",
+      "Copy insert 2 and paste it to a second audio track, then compare every parameter.",
+      "Bypass both inserts, bounce the region, and compare it with a bypassed reference bounce at 1 kHz.",
+      "Remove both inserts and record the Plug-in Manager states again."
+    ],
+    "expected_outputs": [
+      {"name": "channel_eq_validation", "comparator": "equals", "expected": "successfully validated"},
+      {"name": "au_validation", "comparator": "equals", "expected": "successfully validated"},
+      {"name": "parameter_copy_match", "comparator": "equals", "expected": "every visible parameter matches after copy and paste"},
+      {"name": "bypass_delta_db", "comparator": "numeric_within", "expected": 0.0, "tolerance": 0.1},
+      {"name": "post_removal_validation", "comparator": "equals", "expected": "unchanged from the pre-run state"}
+    ],
+    "reset": {
+      "instructions": "Remove both inserts, restore the pre-run plug-in enabled states, and delete the bounce files.",
+      "verification": "The track has no inserts and the Plug-in Manager states match the recorded pre-run states."
+    },
+    "determinism": "structural"
+  },
+  {
+    "id": "W13-save-recovery",
+    "title": "Backups, alternatives and revert",
+    "feature_categories": ["save-recovery", "project-integrity"],
+    "fixtures": ["tone-1k-48k-2s"],
+    "preconditions": "W01 project opened from its saved folder; at least one prior save exists.",
+    "steps": [
+      "Save the project and record the backup count shown by File > Revert to.",
+      "Add a marker named P006-MARKER at bar 2 and save again.",
+      "Create a new project alternative named P006-Alternative and save it.",
+      "Choose File > Revert to and select the older backup that predates the marker.",
+      "Record whether P006-MARKER exists in the reverted project.",
+      "Open Edit Alternatives and record the alternative list and whether Main can be removed.",
+      "Delete P006-Alternative."
+    ],
+    "expected_outputs": [
+      {"name": "backup_count", "comparator": "parse_shape", "expected": "at least two backups are listed newest first"},
+      {"name": "marker_after_revert", "comparator": "equals", "expected": "absent"},
+      {"name": "alternative_created", "comparator": "equals", "expected": "P006-Alternative is listed"},
+      {"name": "main_alternative_removable", "comparator": "equals", "expected": false},
+      {"name": "reopen_error", "comparator": "equals", "expected": "absent"}
+    ],
+    "reset": {
+      "instructions": "Delete P006-Alternative and revert the main alternative to its pre-run backup.",
+      "verification": "The alternative list contains only Main and the project opens without a missing-file dialog."
+    },
+    "determinism": "deterministic"
+  }
+]

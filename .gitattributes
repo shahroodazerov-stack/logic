@@ -9,3 +9,9 @@ tools/compat/logic-pro/*.py text eol=lf
 tools/compat/logic-pro/**/*.py text eol=lf
 tools/compat/logic-pro/*.sh text eol=lf
 .github/workflows/*.yml text eol=lf
+tests/compat/logic-pro/workloads/*.json text eol=lf
+tests/compat/logic-pro/workloads/**/*.json text eol=lf
+tests/compat/logic-pro/workloads/**/*.md text eol=lf
+tests/compat/logic-pro/workloads/**/*.mid -text
+tests/compat/logic-pro/workloads/**/*.wav -text
+tests/compat/logic-pro/workloads/**/*.mp4 -text
