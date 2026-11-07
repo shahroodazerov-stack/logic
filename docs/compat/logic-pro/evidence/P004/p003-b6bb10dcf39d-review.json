@@ -1,0 +1,77 @@
+{
+  "author": "freebuff",
+  "author_email": "freebuff@users.noreply.github.com",
+  "author_name": "Freebuff",
+  "conclusion": "success",
+  "event": "push",
+  "head_branch": "main",
+  "jobs": [
+    {
+      "completed_at": "2026-11-07T09:42:51Z",
+      "conclusion": "success",
+      "job_id": 128368550755,
+      "name": "Prior-phase regression and P003 verifier adversarial tests",
+      "started_at": "2026-11-07T09:41:32Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-11-07T09:44:18Z",
+      "conclusion": "success",
+      "job_id": 128368550726,
+      "name": "Freeze Ubuntu 22.04 and Clang 14 toolchain",
+      "started_at": "2026-11-07T09:41:33Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-11-07T10:00:19Z",
+      "conclusion": "success",
+      "job_id": 128369136940,
+      "name": "Clean build, install and runtime probes a",
+      "started_at": "2026-11-07T09:44:21Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-11-07T10:05:26Z",
+      "conclusion": "success",
+      "job_id": 128369136840,
+      "name": "Clean build, install and runtime probes b",
+      "started_at": "2026-11-07T09:44:21Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-11-07T10:06:32Z",
+      "conclusion": "success",
+      "job_id": 128373484706,
+      "name": "Independent runtime reproduction from the installed archive",
+      "started_at": "2026-11-07T10:05:29Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-11-07T10:06:46Z",
+      "conclusion": "success",
+      "job_id": 128373720352,
+      "name": "Compare independent builds and all required evidence",
+      "started_at": "2026-11-07T10:06:34Z",
+      "status": "completed"
+    }
+  ],
+  "phase": "P003",
+  "repository": "shahroodazerov-stack/logic",
+  "reviewed_at": "2026-11-07T10:06:54Z",
+  "reviewer": "github-actions[bot]",
+  "reviewer_identity": {
+    "kind": "automated-ci-review",
+    "limitation": "CI automation, not an independent human sign-off",
+    "login": "github-actions[bot]",
+    "method": "GitHub Actions API read of the exact completed run and jobs"
+  },
+  "run_attempt": 1,
+  "run_id": 42360791174,
+  "run_url": "https://github.com/shahroodazerov-stack/logic/actions/runs/42360791174",
+  "schema_version": 1,
+  "scope": "exact-source predecessor acceptance for P004; not a Logic Pro or P004 pass",
+  "source_commit": "b6bb10dcf39d83f97630ebd5800efd2d4ee66b24",
+  "verdict": "PASS",
+  "workflow_id": 410132272,
+  "workflow_path": ".github/workflows/phase3-build.yml"
+}
