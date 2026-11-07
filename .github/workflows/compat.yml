@@ -18,6 +18,10 @@ concurrency:
 
 env:
   P004_PUBLICATION_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  P004_ACCEPTANCE_PATH: docs/compat/logic-pro/evidence/P004/acceptance-20261107.json
+  P004_ACCEPTANCE_SHA256: 48f9c93f639923301d465d8ea849f3f57898f535403ba215f0c400975ea06f93
+  P004_ACCEPTED_SOURCE: b6bb10dcf39d83f97630ebd5800efd2d4ee66b24
+  P004_ACCEPTED_PUBLICATION: 2613f775de02a20b4d7e6e7deecacdab912267d5
   PYTHONDONTWRITEBYTECODE: '1'
 
 jobs:
@@ -28,6 +32,7 @@ jobs:
     outputs:
       tested_sha: ${{ steps.identify.outputs.tested_sha }}
       publication_sha: ${{ steps.identify.outputs.publication_sha }}
+      mode: ${{ steps.identify.outputs.mode }}
     steps:
       - name: Checkout the exact triggering publication revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -35,16 +40,72 @@ jobs:
           ref: ${{ env.P004_PUBLICATION_SHA }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Prove either identical source or strictly docs-only evidence publication
+      - name: Validate the named accepted publication or an implementation candidate
         id: identify
         shell: bash
         run: |
           set -euo pipefail
-          publication=$(git rev-parse HEAD)
-          test "$publication" = "$P004_PUBLICATION_SHA"
+          head=$(git rev-parse HEAD)
+          test "$head" = "$P004_PUBLICATION_SHA"
+          if [[ "$(git rev-parse --is-shallow-repository)" != "false" ]]; then
+            echo "P004 needs full history; a shallow clone cannot prove ancestry" >&2
+            exit 1
+          fi
+          mode=implementation_candidate
+          publication="$head"
+          tested="$head"
           record=docs/compat/logic-pro/evidence/P004/tested-source.json
-          tested="$publication"
-          if [[ -f "$record" ]]; then
+          if [[ -f "$P004_ACCEPTANCE_PATH" ]]; then
+            anchored=$(sha256sum "$P004_ACCEPTANCE_PATH" | cut -d' ' -f1)
+            if [[ "$anchored" != "$P004_ACCEPTANCE_SHA256" ]]; then
+              echo "P004 acceptance record does not match its CI anchor" >&2
+              exit 1
+            fi
+            accepted_source=$(python3 - "$P004_ACCEPTANCE_PATH" <<'PY'
+          import json,pathlib,re,sys
+          obj=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          value=obj.get("tested_source_commit") if isinstance(obj,dict) else None
+          if not isinstance(value,str) or re.fullmatch(r"[0-9a-f]{40}",value) is None:
+              raise SystemExit("Invalid accepted P004 source SHA")
+          print(value)
+          PY
+            )
+            accepted_publication=$(python3 - "$P004_ACCEPTANCE_PATH" <<'PY'
+          import json,pathlib,re,sys
+          obj=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          value=obj.get("publication_commit") if isinstance(obj,dict) else None
+          if not isinstance(value,str) or re.fullmatch(r"[0-9a-f]{40}",value) is None:
+              raise SystemExit("Invalid accepted P004 publication SHA")
+          print(value)
+          PY
+            )
+            if [[ "$accepted_source" != "$P004_ACCEPTED_SOURCE" || "$accepted_publication" != "$P004_ACCEPTED_PUBLICATION" ]]; then
+              echo "P004 acceptance names a pair outside the CI-anchored acceptance" >&2
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$accepted_publication" "$head"; then
+              echo "P004 accepted publication is not an ancestor of this head" >&2
+              exit 1
+            fi
+            if [[ -f "$record" ]]; then
+              recorded=$(python3 - "$record" <<'PY'
+          import json,pathlib,re,sys
+          obj=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          value=obj.get("tested_sha") if isinstance(obj,dict) else None
+          if not isinstance(value,str) or re.fullmatch(r"[0-9a-f]{40}",value) is None:
+              raise SystemExit("Invalid recorded P004 tested source SHA")
+          print(value)
+          PY
+              )
+              if [[ "$recorded" != "$accepted_source" ]]; then
+                echo "P004 tested-source record disagrees with the acceptance" >&2
+                exit 1
+              fi
+            fi
+            mode=accepted_publication
+            tested="$accepted_source"
+            publication="$accepted_publication"
+          elif [[ -f "$record" ]]; then
             tested=$(python3 - "$record" <<'PY'
           import json,pathlib,re,sys
           obj=json.loads(pathlib.Path(sys.argv[1]).read_text())
@@ -91,6 +152,8 @@ jobs:
           PY
           printf 'tested_sha=%s\n' "$tested" >> "$GITHUB_OUTPUT"
           printf 'publication_sha=%s\n' "$publication" >> "$GITHUB_OUTPUT"
+          printf 'mode=%s\n' "$mode" >> "$GITHUB_OUTPUT"
+          echo "P004 mode=$mode tested=$tested publication=$publication head=$head"
       - name: Archive original source-equivalence proof
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -103,6 +166,7 @@ jobs:
   source:
     name: source
     needs: [resolve]
+    if: needs.resolve.outputs.mode != 'accepted_publication'
     env:
       P004_SOURCE_SHA: ${{ needs.resolve.outputs.tested_sha }}
     runs-on: ubuntu-22.04
@@ -217,6 +281,7 @@ jobs:
   toolchain:
     name: toolchain
     needs: [resolve]
+    if: needs.resolve.outputs.mode != 'accepted_publication'
     env:
       P004_SOURCE_SHA: ${{ needs.resolve.outputs.tested_sha }}
     runs-on: ubuntu-22.04
@@ -253,6 +318,7 @@ jobs:
   build:
     name: build-${{ matrix.id }}
     needs: [resolve, source, toolchain]
+    if: needs.resolve.outputs.mode != 'accepted_publication'
     env:
       P004_SOURCE_SHA: ${{ needs.resolve.outputs.tested_sha }}
     runs-on: ubuntu-22.04
@@ -338,6 +404,7 @@ jobs:
   independent-runtime:
     name: independent-runtime
     needs: [resolve, source, toolchain, build]
+    if: needs.resolve.outputs.mode != 'accepted_publication'
     env:
       P004_SOURCE_SHA: ${{ needs.resolve.outputs.tested_sha }}
     runs-on: ubuntu-22.04
@@ -433,6 +500,7 @@ jobs:
     if: always()
     env:
       P004_SOURCE_SHA: ${{ needs.resolve.outputs.tested_sha }}
+      P004_MODE: ${{ needs.resolve.outputs.mode }}
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
@@ -452,20 +520,86 @@ jobs:
           stages={name:os.environ[key] for name,key in (
               ("resolve","RESOLVE_RESULT"),("source","SOURCE_RESULT"),("toolchain","TOOLCHAIN_RESULT"),
               ("build","BUILD_RESULT"),("independent-runtime","RUNTIME_RESULT"))}
+          mode=os.environ["P004_MODE"]
+          if mode=="accepted_publication":
+              wanted={"resolve":"success","source":"skipped","toolchain":"skipped",
+                      "build":"skipped","independent-runtime":"skipped"}
+          else:
+              wanted={name:"success" for name in stages}
+          status=("ACCEPTED_AT_PUBLICATION" if mode=="accepted_publication" else "PASS") \
+                 if stages==wanted else "BLOCKED_OR_FAIL"
           path=pathlib.Path(sys.argv[1])
-          path.write_text(json.dumps({"phase":"P004","source_commit":os.environ["P004_SOURCE_SHA"],
+          path.write_text(json.dumps({"phase":"P004","mode":mode,
+                        "source_commit":os.environ["P004_SOURCE_SHA"],
                         "github_run_id":int(os.environ["GITHUB_RUN_ID"]),
-                        "statuses":stages,
-                        "status":"PASS" if all(x=="success" for x in stages.values())
-                                 else "BLOCKED_OR_FAIL"},indent=2,sort_keys=True)+"\n")
-          if any(value!="success" for value in stages.values()):
-              raise SystemExit("P004 required hosted job skipped, failed, or cancelled: "+repr(stages))
+                        "statuses":stages,"expected":wanted,"status":status},
+                        indent=2,sort_keys=True)+"\n")
+          if stages!=wanted:
+              raise SystemExit("P004 required hosted job state mismatch in mode "
+                               +mode+": "+repr(stages)+" != "+repr(wanted))
           PY
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Checkout exact candidate source for producer verification
+        if: needs.resolve.outputs.mode != 'accepted_publication'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.P004_SOURCE_SHA }}
           persist-credentials: false
+      - name: Checkout the validated head for accepted-publication verification
+        if: needs.resolve.outputs.mode == 'accepted_publication'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.P004_PUBLICATION_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the named accepted publication and preserved evidence
+        if: needs.resolve.outputs.mode == 'accepted_publication'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/p004-accepted"
+          python3 -B tools/compat/logic-pro/p004_accepted_publication.py verify \
+            --repo . --head "$P004_PUBLICATION_SHA" \
+            --acceptance "$P004_ACCEPTANCE_PATH" \
+            --expected-acceptance-sha256 "$P004_ACCEPTANCE_SHA256" \
+            --expected-source "$P004_ACCEPTED_SOURCE" \
+            --expected-publication "$P004_ACCEPTED_PUBLICATION" \
+            --repository "${{ github.repository }}" \
+            --output "$RUNNER_TEMP/p004-accepted/accepted-publication.json" \
+            --output-markdown "$RUNNER_TEMP/p004-accepted/accepted-publication.md"
+          cp "$RUNNER_TEMP/p004-gate/stage-outcomes.json" "$RUNNER_TEMP/p004-accepted/stage-outcomes.json"
+          cat "$RUNNER_TEMP/p004-accepted/accepted-publication.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=P004 historical acceptance::P004 is accepted at $P004_ACCEPTED_PUBLICATION; $P004_PUBLICATION_SHA was not re-accepted by this job."
+      - name: Prove altered accepted-publication evidence still fails closed
+        if: needs.resolve.outputs.mode == 'accepted_publication'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/compat/logic-pro/p004_accepted_publication.py self-test \
+            --repo . --head "$P004_PUBLICATION_SHA" \
+            --acceptance "$P004_ACCEPTANCE_PATH" \
+            --expected-acceptance-sha256 "$P004_ACCEPTANCE_SHA256" \
+            --expected-source "$P004_ACCEPTED_SOURCE" \
+            --expected-publication "$P004_ACCEPTED_PUBLICATION" \
+            --repository "${{ github.repository }}" \
+            --output "$RUNNER_TEMP/p004-accepted/negative-controls.json"
+          python3 - "$RUNNER_TEMP/p004-accepted/negative-controls.json" <<'PY'
+          import json,pathlib,sys
+          report=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if report.get("status")!="PASS":
+              raise SystemExit("P004 negative controls did not reject every mutation")
+          for item in report.get("controls",[]):
+              print(item.get("id"), item.get("observed"), item.get("failure"))
+          PY
+      - name: Preserve accepted-publication report and negative controls
+        if: always() && needs.resolve.outputs.mode == 'accepted_publication'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p004-accepted-publication-${{ env.P004_PUBLICATION_SHA }}
+          path: ${{ runner.temp }}/p004-accepted/
+          if-no-files-found: error
+          retention-days: 90
       - name: Checkout exact triggering evidence-publication revision (read-only metadata)
+        if: needs.resolve.outputs.mode != 'accepted_publication'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.P004_PUBLICATION_SHA }}
@@ -473,26 +607,31 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Download same-run source artifact
+        if: needs.resolve.outputs.mode != 'accepted_publication'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: p004-source-${{ env.P004_SOURCE_SHA }}
           path: ${{ runner.temp }}/p004-stage-files/p004-source-${{ env.P004_SOURCE_SHA }}
       - name: Download same-run frozen toolchain artifact
+        if: needs.resolve.outputs.mode != 'accepted_publication'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: p004-toolchain-${{ env.P004_SOURCE_SHA }}
           path: ${{ runner.temp }}/p004-stage-files/p004-toolchain-${{ env.P004_SOURCE_SHA }}
       - name: Download both complete independent build/install artifacts
+        if: needs.resolve.outputs.mode != 'accepted_publication'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: p004-build-*-${{ env.P004_SOURCE_SHA }}
           path: ${{ runner.temp }}/p004-stage-files
       - name: Download same-run source-free runtime artifact
+        if: needs.resolve.outputs.mode != 'accepted_publication'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: p004-runtime-${{ env.P004_SOURCE_SHA }}
           path: ${{ runner.temp }}/p004-stage-files/p004-runtime-${{ env.P004_SOURCE_SHA }}
       - name: Independently verify P003 actual installed runtime and dual-host nondeterminism
+        if: needs.resolve.outputs.mode != 'accepted_publication'
         shell: bash
         run: |
           set -euo pipefail
@@ -526,6 +665,7 @@ jobs:
               json.dumps(index,indent=2,sort_keys=True)+"\n")
           PY
       - name: Read only genuine independent P001/P002/P003 acceptance records
+        if: needs.resolve.outputs.mode != 'accepted_publication'
         shell: bash
         run: |
           set -euo pipefail
@@ -561,6 +701,7 @@ jobs:
             echo "No independently accepted predecessor record in docs-only publication; P004 BLOCKED" >&2
           fi
       - name: Hash and verify every original stage file and exact run identity
+        if: needs.resolve.outputs.mode != 'accepted_publication'
         shell: bash
         run: |
           set -euo pipefail
@@ -582,6 +723,7 @@ jobs:
               raise SystemExit("Unreviewed implementation candidate cannot invent predecessor review metadata")
           PY
       - name: Collect then validate fail-closed P004 manifest against real GitHub runs
+        if: needs.resolve.outputs.mode != 'accepted_publication'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -608,7 +750,7 @@ jobs:
             exit 1
           fi
       - name: Emit this run's per-criterion report
-        if: always()
+        if: always() && needs.resolve.outputs.mode != 'accepted_publication'
         shell: bash
         run: |
           set -uo pipefail
@@ -626,7 +768,7 @@ jobs:
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --job "${{ github.job }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Preserve gate outcomes and raw evidence index, including failures
-        if: always()
+        if: always() && needs.resolve.outputs.mode != 'accepted_publication'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: p004-gate-${{ env.P004_SOURCE_SHA }}
@@ -634,7 +776,7 @@ jobs:
           if-no-files-found: error
 
       - name: Preserve the readable per-criterion report
-        if: always()
+        if: always() && needs.resolve.outputs.mode != 'accepted_publication'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: p004-gate-report-${{ env.P004_SOURCE_SHA }}
