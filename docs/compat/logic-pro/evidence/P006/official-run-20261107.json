@@ -1,0 +1,61 @@
+{
+  "schema_version": "darling.p006.official-run.v1",
+  "phase": "P006",
+  "recorded_at": "2026-11-07",
+  "tested_head": "9d1a7377e6888c3359243846d1fc78994cc67f1a",
+  "tested_head_short": "9d1a7377e",
+  "workflow": "compat.yml",
+  "run": {
+    "id": 42387449899,
+    "url": "https://github.com/shahroodazerov-stack/logic/actions/runs/42387449899",
+    "event": "push",
+    "branch": "main",
+    "p006_job_id": 128447749967,
+    "p006_artifact_id": 13579479497,
+    "p006_artifact_name": "p006-gate-9d1a7377e6888c3359243846d1fc78994cc67f1a",
+    "p006_verdict": "BLOCKED",
+    "p006_exit_code": 3,
+    "criteria": {
+      "workload-completeness": "PASS",
+      "intel-baseline-three-repeats": "BLOCKED",
+      "mandatory-feature-coverage": "PASS",
+      "independent-reproduction": "BLOCKED"
+    },
+    "summary": {"pass": 2, "blocked": 2, "fail": 0},
+    "negative_controls": {"status": "PASS", "passed": 12, "total": 12},
+    "workflow_conclusion": "failure",
+    "workflow_conclusion_reason": "The P006 job exits 3 on its two BLOCKED reference criteria by the same contract P005 uses. The P004 resolve and gate-validation jobs are success; the P006 job does not change P004's verdict."
+  },
+  "same_head_phases": {
+    "P001": {"run_id": 42387450012, "conclusion": "success"},
+    "P002": {"run_id": 42387449979, "conclusion": "success"},
+    "P003": {"run_id": 42387449828, "conclusion": "success"},
+    "P004": {
+      "run_id": 42387449899,
+      "job_id": 128447749753,
+      "job_conclusion": "success",
+      "artifact_id": 13580217161,
+      "artifact_name": "p004-accepted-publication-9d1a7377e6888c3359243846d1fc78994cc67f1a",
+      "verdict": "ACCEPTED_AT_PUBLICATION",
+      "head_advanced": true,
+      "accepted_source": "b6bb10dc",
+      "accepted_publication": "2613f77"
+    },
+    "P005": {
+      "run_id": 42387449975,
+      "job_id": 128447749520,
+      "artifact_id": 13579538011,
+      "artifact_name": "p005-gate-9d1a7377e6888c3359243846d1fc78994cc67f1a",
+      "verdict": "BLOCKED",
+      "summary": {"pass": 7, "blocked": 1, "fail": 0},
+      "blocked_criterion": "reference-intel-launch"
+    }
+  },
+  "not_claimed": [
+    "No Intel Mac baseline exists and none was measured.",
+    "No second-operator or clean-session reproduction exists.",
+    "The P006 job's failure is a BLOCKED verdict, not evidence of an implementation defect.",
+    "P005 is not passed and its Intel-Mac blocker is not satisfied.",
+    "P007 has not started."
+  ]
+}

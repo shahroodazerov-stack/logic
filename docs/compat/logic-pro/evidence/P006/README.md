@@ -9,7 +9,7 @@
 | Every mandatory Intel feature category maps to at least one workload | **PASS** | the gate's per-criterion report, generated from the contract |
 | A second operator or clean lab session reproduces the baseline | **BLOCKED** | [`reference-status.json`](reference-status.json); no reproduction exists |
 
-The first machine-readable verdict is produced by [`check_p006.py`](../../../../tools/compat/logic-pro/check_p006.py) and is uploaded by the `compat.yml` job. An artifact showing `BLOCKED` is the honest result; a green job would require a fabricated baseline and is refused by design.
+The first machine-readable verdict is produced by [`check_p006.py`](../../../../tools/compat/logic-pro/check_p006.py) and is uploaded by the `compat.yml` job. Official [`compat.yml` run 42387449899](https://github.com/shahroodazerov-stack/logic/actions/runs/42387449899) at head `9d1a7377e` produced job `128447749967` and artifact `13579479497`: 2 PASS, 2 BLOCKED, 0 failures, 12/12 negative controls. An artifact showing `BLOCKED` is the honest result; a green job would require a fabricated baseline and is refused by design. The job exits 3 by contract, so the workflow is red on the two blocked criteria, not on a P004 regression.
 
 ## Why P006 starts while P005 is BLOCKED
 
@@ -48,6 +48,7 @@ The gate's hashes prove integrity, not that a human actually watched the machine
 ## Files
 
 - `reference-status.json` — the honest BLOCKED record for both reference criteria.
+- `official-run-20261107.json` — the official run, artifact and same-head phase results.
 - `tolerance-justification.md` — why each tolerance was chosen before Linux results.
 - `workload-hashes.json` — contract, spec and fixture hashes at the frozen state.
 - `README.md` — this procedure and evidence map.
