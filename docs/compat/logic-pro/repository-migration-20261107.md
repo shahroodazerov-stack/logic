@@ -19,6 +19,16 @@ predecessor `boop-bip80/LINUX-LOGIC-PRO`, so every hosted build failed closed at
 - `tools/compat/logic-pro/check_submodules.py` still requires an exact root
   origin match and now also rejects an unsafe `upstream_root_origin` value.
 
+## Citation-anchor publication
+
+The P001 classification manifest cites canonical commit
+`b25035fce2cd1c038c567d34ea0797371947d95d`, and the P002 re-audit cites
+`c7ef7fe4dc7801fd083b12a22bdbe43d13a8ab0a`. Neither was reachable from the
+mission branch, so the hosted build could not resolve the citation anchors and
+reported `0 citations verified`. The original commits are now published as the
+annotated tag `provenance/p002-current-source-anchor` at `c7ef7fe4`; `b25035f`
+is its ancestor. The citations, blobs, and excerpts were not rewritten.
+
 ## What did not change
 
 - 149 direct and 160 recursive exact gitlink pins.
