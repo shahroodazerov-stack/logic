@@ -1059,6 +1059,7 @@ def validate_predecessor_review(root, predecessor, phase, commit, contract, find
 
 def validate_predecessors(root, predecessors, contract, commit, findings, run_checker):
     required = contract["predecessor_phases"]
+    predecessor_repository = contract.get("predecessor_repository", contract["repository"])
     if not isinstance(predecessors, list) or len(predecessors) != len(required):
         findings.block("predecessors: incomplete ordered independent acceptance")
         return
@@ -1087,7 +1088,7 @@ def validate_predecessors(root, predecessors, contract, commit, findings, run_ch
         review_path = verify_record(root, p.get("evidence"), findings, f"{phase}.review")
         validate_predecessor_review(root, p, phase, commit, contract, findings, review_path)
         try:
-            ok, reason = run_checker(contract["repository"], p["run_id"], commit, p["workflow_path"], contract.get("predecessor_jobs", {}).get(phase, []))
+            ok, reason = run_checker(predecessor_repository, p["run_id"], commit, p["workflow_path"], contract.get("predecessor_jobs", {}).get(phase, []))
             findings.github_checks.append({"phase": phase, "run_id": p["run_id"], "ok": ok, "detail": reason})
             if not ok:
                 findings.fail(f"{phase}: {reason}")

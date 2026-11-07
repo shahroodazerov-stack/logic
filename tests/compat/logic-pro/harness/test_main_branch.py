@@ -17,7 +17,8 @@ assert spec and spec.loader
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
-REPOSITORY = "boop-bip80/LINUX-LOGIC-PRO"
+REPOSITORY = "shahroodazerov-stack/logic"
+PREDECESSOR_REPOSITORY = "boop-bip80/LINUX-LOGIC-PRO"
 SOURCE = "a" * 40
 PUBLICATION = "b" * 40
 RUN_ID = 123456789
@@ -27,8 +28,9 @@ PREDECESSOR_WORKFLOW = ".github/workflows/phase3-build.yml"
 class MainBranchRunTests(unittest.TestCase):
     def check_run(self, current, changes=None, **kwargs):
         """Keep metadata, job checks, and actual ZIP hashing/member checks real."""
+        run_repository = REPOSITORY if current else PREDECESSOR_REPOSITORY
         run = {
-            "repository": {"full_name": REPOSITORY},
+            "repository": {"full_name": run_repository},
             "head_sha": PUBLICATION if current else SOURCE,
             "path": ".github/workflows/compat.yml" if current else PREDECESSOR_WORKFLOW,
             "run_attempt": 1,
@@ -57,7 +59,7 @@ class MainBranchRunTests(unittest.TestCase):
             "digest": "sha256:" + hashlib.sha256(zip_bytes).hexdigest(),
         } for index, name in enumerate(
             (stage_path, "p004-resolver-" + PUBLICATION), start=1)]
-        run_url = f"https://api.github.com/repos/{REPOSITORY}/actions/runs/{RUN_ID}"
+        run_url = f"https://api.github.com/repos/{run_repository}/actions/runs/{RUN_ID}"
 
         def api_response(url, _token=None):
             if url == run_url:
@@ -70,7 +72,7 @@ class MainBranchRunTests(unittest.TestCase):
 
         def download(request, timeout):
             self.assertIn(request.full_url, [
-                f"https://api.github.com/repos/{REPOSITORY}/actions/artifacts/{index}/zip"
+                f"https://api.github.com/repos/{run_repository}/actions/artifacts/{index}/zip"
                 for index in (1, 2)])
             return io.BytesIO(zip_bytes)
 
@@ -82,11 +84,12 @@ class MainBranchRunTests(unittest.TestCase):
                     REPOSITORY, RUN_ID, ["source"], SOURCE, PUBLICATION, 1,
                     stages, listed, **kwargs)
             return gate.github_run_checker(
-                REPOSITORY, RUN_ID, SOURCE, PREDECESSOR_WORKFLOW, ["source"], **kwargs)
+                PREDECESSOR_REPOSITORY, RUN_ID, SOURCE, PREDECESSOR_WORKFLOW, ["source"], **kwargs)
 
-    def test_active_contract_uses_current_repository(self):
+    def test_active_contract_uses_current_and_predecessor_repositories(self):
         contract = json.loads((ROOT / "docs/compat/logic-pro/gates.json").read_text())
         self.assertEqual(contract["repository"], REPOSITORY)
+        self.assertEqual(contract.get("predecessor_repository"), PREDECESSOR_REPOSITORY)
 
     def test_exact_main_push_is_accepted(self):
         for current in (False, True):
