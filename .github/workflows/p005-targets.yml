@@ -1,0 +1,105 @@
+name: P005 target identity and Intel reference gate
+
+# Metadata-only gate. It never executes or uploads the proprietary bundle.
+# PASS means the committed target record is complete; it does not mean Logic
+# ran on Linux. A missing owner-controlled Intel Mac is BLOCKED, never green.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p005-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  P005_CONTRACT_SHA256: 26825be3accb2e92b751393a59e32960c12efa2b15de6239ad6d948b51326059
+  P005_CHECKER_SHA256: 5790a7635a65491c0575f5034339ed00da9b3b9170163db10864e461acb10255
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  p005-gate:
+    name: p005-gate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout the exact tested revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Prove the contract and checker are the pinned reviewed bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          contract=$(sha256sum docs/compat/logic-pro/gates-p005.json | cut -d' ' -f1)
+          checker=$(sha256sum tools/compat/logic-pro/check_p005.py | cut -d' ' -f1)
+          test "$contract" = "$P005_CONTRACT_SHA256" || {
+            echo "P005 contract bytes differ from the reviewed contract" >&2
+            exit 1
+          }
+          test "$checker" = "$P005_CHECKER_SHA256" || {
+            echo "P005 checker bytes differ from the reviewed checker" >&2
+            exit 1
+          }
+          echo "contract=$contract"
+          echo "checker=$checker"
+
+      - name: Run the fail-closed P005 criteria
+        id: gate
+        shell: bash
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/p005-gate"
+          set +e
+          python3 -B tools/compat/logic-pro/check_p005.py \
+            --contract docs/compat/logic-pro/gates-p005.json \
+            --expected-contract-sha256 "$P005_CONTRACT_SHA256" \
+            --expected-checker-sha256 "$P005_CHECKER_SHA256" \
+            --repository "${{ github.repository }}" \
+            --commit "$GITHUB_SHA" \
+            --publication "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --job "p005-gate" \
+            --require-official \
+            --output-json "$RUNNER_TEMP/p005-gate/p005-report.json" \
+            --output-markdown "$RUNNER_TEMP/p005-gate/p005-report.md" \
+            > "$RUNNER_TEMP/p005-gate/stdout.json" 2> "$RUNNER_TEMP/p005-gate/stderr.txt"
+          status=$?
+          cat "$RUNNER_TEMP/p005-gate/stdout.json"
+          cat "$RUNNER_TEMP/p005-gate/stderr.txt" >&2
+          if [[ -f "$RUNNER_TEMP/p005-gate/p005-report.md" ]]; then
+            cat "$RUNNER_TEMP/p005-gate/p005-report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Preserve the full per-criterion report, including BLOCKED/FAIL
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p005-gate-${{ github.sha }}
+          path: ${{ runner.temp }}/p005-gate/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Enforce the gate verdict
+        if: always()
+        shell: bash
+        env:
+          GATE_STATUS: ${{ steps.gate.outputs.status }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GATE_STATUS:-}" ]]; then
+            echo "P005 gate did not produce a verdict" >&2
+            exit 1
+          fi
+          if [[ "$GATE_STATUS" != "0" ]]; then
+            echo "P005 gate returned $GATE_STATUS (0 PASS, 1 FAIL, 3 BLOCKED); see the p005-gate artifact" >&2
+            exit 1
+          fi

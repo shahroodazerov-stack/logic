@@ -1,0 +1,123 @@
+{
+  "schema": "darling.p005.contract.v1",
+  "schema_version": 1,
+  "phase": "P005",
+  "repository": "shahroodazerov-stack/logic",
+  "description": "P005 freezes the newest inspected Intel-eligible Logic target, proves every nested Mach-O is universal, records the channel/OS/architecture reconciliation, assigns the provisional ARM manifest to P069, and refuses to pass without an owner-controlled Intel reference launch. It does not claim Logic execution on Linux or ARM.",
+  "predecessor": {
+    "phase": "P004",
+    "acceptance_path": "docs/compat/logic-pro/evidence/P004/acceptance-20261107.json",
+    "acceptance_sha256": "48f9c93f639923301d465d8ea849f3f57898f535403ba215f0c400975ea06f93",
+    "contract_path": "docs/compat/logic-pro/gates.json",
+    "contract_sha256": "1aafe5660c69c23b96e76f990df77b7e00aa99771a3b8cf6c95a80b109ca7b57",
+    "run_id": 42363715093,
+    "run_attempt": 1,
+    "publication_commit": "2613f775de02a20b4d7e6e7deecacdab912267d5",
+    "tested_source_commit": "b6bb10dcf39d83f97630ebd5800efd2d4ee66b24",
+    "gate_job_id": 128384531793,
+    "gate_artifact_id": 13571881371,
+    "required_status": "PASSED",
+    "required_gate_status": "PASS"
+  },
+  "required_files": {
+    "manifest": "docs/compat/logic-pro/evidence/P005/macho-inventory.json",
+    "targets": "docs/compat/logic-pro/targets.json",
+    "target_selection": "docs/compat/logic-pro/target-selection.md",
+    "candidate_comparison": "docs/compat/logic-pro/evidence/P005/candidate-comparison.json",
+    "reference_launch": "docs/compat/logic-pro/evidence/P005/reference-launch.json",
+    "arm_provisional": "docs/compat/logic-pro/evidence/P005/arm-provisional.json"
+  },
+  "expected": {
+    "manifest_sha256": "fb6026419fcaf0b34fbc0e6fa986cacbde1bb2d458f201d6773d3d62c5f2cbe9",
+    "targets_sha256": "27a32b3690dd6b7e34b205c416b3f9b9a60b02330e1d1cf0d213ce6905ee8edb",
+    "target_selection_sha256": "a84e9933d37fdd432be42c2c55838f86e7fc975cb9a1bb6ff1803a636e792657",
+    "candidate_comparison_sha256": "f9f3c2c5a958f82737930df30fcfe09d0fd6cee193b6c9b25f872686a80a01a4",
+    "reference_launch_sha256": "defc50020b6f86d4d30c8a3ed5a84d1493bf04277aacd622c30119b661c601a3",
+    "arm_provisional_sha256": "c3e99d96dd072dcd8359c3b371121e6cf15d13ff4ca2c3c633d6a9620bd70ecc",
+    "artifact_sha256": "43346497170e233d2f0d3f62b81e05caa608c32c3dddc0f5004ac7d0026ef1b2",
+    "artifact_size_bytes": 1731643233,
+    "apfs_partition_sha256": "ba1842e3dde7699e215ab7388d755fe8656bac4ec65c318fb4e45fd00a5af02c",
+    "tree_sha256": "c1df84cd41738576086bdbc90c96862eb09213632bd15a82ed2f5a7492f8be5a",
+    "bundle_id": "com.apple.logic10",
+    "version": "11.2.2",
+    "build": "6387",
+    "minimum_os": "14.4",
+    "mach_o_count": 75,
+    "x86_64_count": 75,
+    "arm64_count": 75,
+    "arm64e_count": 0,
+    "non_universal_count": 0,
+    "mac_catalyst_slices": 2,
+    "platform_slice_count": 150,
+    "team_id": "F3LWYJ7GM7",
+    "claim_scope": "newest inspected x86_64 candidate; not a newest-compatible claim",
+    "file_count": 69088,
+    "directory_count": 10114,
+    "symlink_count": 148,
+    "total_file_bytes": 2485269768,
+    "bundle_info_count": 72,
+    "main_executable_path": "Logic Pro.app/Contents/MacOS/Logic Pro",
+    "main_executable_sha256": "6b0db2c59f5783b389732f8cc15deb4fcb24ace6806153df9189c7723e17a900",
+    "main_x86_64_cdhash_sha256": "441416332591015f1e51143f7af00b950265f94ef15ae0623a5e43b1153213f4",
+    "main_arm64_cdhash_sha256": "96d19b3be3ffcd6edef7605610c4f82b3f65151973b7a2c91b447643596cabe9",
+    "maximum_macos_x86_64_minimum_os": "14.4.0",
+    "maximum_macos_arm64_minimum_os": "14.4.0",
+    "receipt_size_bytes": 0,
+    "selected_candidate": "logic-11.2.2-6387",
+    "excluded_candidate": "logic-13.0",
+    "unverified_candidate": "logic-12.4",
+    "arm_owner": "P069",
+    "tool_sha256": "d8c4c4dbe9b6f391cb0cff68b91a38272843a5b7b589926eb41254cc4bb37941"
+  },
+  "allowed_platforms": [
+    "macOS",
+    "macCatalyst"
+  ],
+  "criteria": [
+    {
+      "id": "target-identity",
+      "required": true,
+      "description": "The manifest, targets file and artifact bind the exact bundle identity, DMG hash, APFS hash, tree hash and main-executable hashes."
+    },
+    {
+      "id": "macho-inventory",
+      "required": true,
+      "description": "Every detected Mach-O is listed, every slice has a valid minimum-OS command, every code item is universal, and no non-Mach-O file is silently omitted from the tree hash."
+    },
+    {
+      "id": "newest-eligible",
+      "required": true,
+      "description": "The selected candidate is the newest candidate whose full bundle was inspected; a newer unacquired candidate is explicitly provisional, not silently excluded."
+    },
+    {
+      "id": "reference-intel-launch",
+      "required": true,
+      "description": "An owner-controlled Intel Mac cold launch and project-open bind the exact app hashes, hardware predicate, project hash and crash-free logs."
+    },
+    {
+      "id": "channel-os-architecture-reconciliation",
+      "required": true,
+      "description": "Channel, receipt limitation, OS floor, architecture coverage and Apple-silicon-only feature differences are explicitly reconciled."
+    },
+    {
+      "id": "arm-provisional",
+      "required": true,
+      "description": "The ARM manifest is provisional, owned by P069, names its unknowns, and makes no ARM verification claim."
+    },
+    {
+      "id": "p004-preserved",
+      "required": true,
+      "description": "The accepted P004 record and contract hashes are unchanged and still PASS."
+    },
+    {
+      "id": "gate-self-integrity",
+      "required": true,
+      "description": "The contract, tool and every required file are non-empty and hash-bound; malformed or vacuous input fails."
+    }
+  ],
+  "results": {
+    "PASS": "Every required criterion PASSed.",
+    "FAIL": "A contradiction, invalid hash, missing code item, unsupported slice or forged reference record.",
+    "BLOCKED": "A required external artifact, reference machine or acquisition is unavailable; no phase pass."
+  }
+}

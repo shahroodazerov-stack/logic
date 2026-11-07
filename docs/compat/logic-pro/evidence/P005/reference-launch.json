@@ -1,0 +1,38 @@
+{
+  "schema": "darling.p005.reference-launch.v1",
+  "phase": "P005",
+  "target": "logic-11.2.2-6387",
+  "status": "BLOCKED",
+  "blocked_criterion": "reference-intel-launch",
+  "attempted": false,
+  "blocked_at": "reference-hardware",
+  "reason": "The project has no Apple-branded Intel Mac that it owns or controls, and the licensed bundle is not present on any such machine. A GitHub-hosted macOS Intel runner is not an owned/controlled Apple computer under the supplied licence, and uploading the licensed DMG to hosted storage would not make it the required reference Mac.",
+  "what_is_verified_without_a_mac": {
+    "bundle_identity": "com.apple.logic10 11.2.2 (6387)",
+    "bundle_minimum_os": "14.4",
+    "mach_o_count": 75,
+    "every_mach_o_has_x86_64": true,
+    "every_mach_o_has_arm64": true,
+    "non_universal_code_items": 0,
+    "main_executable_sha256": "6b0db2c59f5783b389732f8cc15deb4fcb24ace6806153df9189c7723e17a900",
+    "x86_64_cdhash_sha256": "441416332591015f1e51143f7af00b950265f94ef15ae0623a5e43b1153213f4",
+    "arm64_cdhash_sha256": "96d19b3be3ffcd6edef7605610c4f82b3f65151973b7a2c91b447643596cabe9"
+  },
+  "not_claimed": [
+    "No cold launch of Logic Pro was executed.",
+    "No Logic project was opened.",
+    "No audio, MIDI, plug-in, save, or export behavior was tested.",
+    "No ARM execution was tested.",
+    "No Gatekeeper or receipt acceptance was tested on a Mac."
+  ],
+  "required_on_an_owner_controlled_intel_mac": [
+    "Record hardware model identifier, board identifier, macOS build, and uname -m.",
+    "Verify the app file SHA-256 and the main executable cdhash before launch.",
+    "Launch the exact pinned app cold with no prior state.",
+    "Open a project whose bytes are hashed before the run.",
+    "Capture a crash-free log window, the project hash after open, and a timestamped operator record.",
+    "Re-verify the app hash and cdhash after the run."
+  ],
+  "unblock": "Run tools/compat/logic-pro/capture_reference_launch.sh on an owner-controlled Intel Mac with the licensed 11.2.2 bundle and return the generated evidence bundle. The gate will accept it only if the hardware predicate, app hashes, project hash, launch result, and log evidence all match this target.",
+  "gate_effect": "The P005 gate must report this criterion BLOCKED, and therefore the phase as a whole BLOCKED. It must never upgrade a missing reference run to PASS."
+}

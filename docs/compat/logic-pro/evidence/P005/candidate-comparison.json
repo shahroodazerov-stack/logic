@@ -1,0 +1,67 @@
+{
+  "schema": "darling.p005.candidate-comparison.v1",
+  "phase": "P005",
+  "date": "2026-11-07",
+  "decision": "logic-11.2.2-6387",
+  "decision_rule": "Select the newest candidate whose complete bundle has been inspected and whose every Mach-O code item contains an x86_64 slice and a macOS-compatible minimum-OS command. A newer unacquired release is recorded as unverified, not silently excluded. A vendor Apple-silicon-only requirement excludes a candidate from the Intel track without pretending its binaries were inspected.",
+  "candidates": [
+    {
+      "id": "logic-13.0",
+      "version": "13.0",
+      "release_date": "2026-11-05",
+      "minimum_os": "26.1",
+      "documented_requirement": "macOS 26.1 or later and a Mac with Apple silicon",
+      "binary_inspected": false,
+      "verdict": "excluded-by-vendor-requirement",
+      "intel_eligible": false,
+      "reason": "Apple's official requirement excludes Intel Macs. This is a support requirement, not a Mach-O observation; no 13.0 binary was acquired."
+    },
+    {
+      "id": "logic-12.4",
+      "version": "12.4",
+      "release_date": "2026-09-29",
+      "minimum_os": "not established",
+      "documented_requirement": "No architecture statement located for 12.4",
+      "binary_inspected": false,
+      "verdict": "not-acquired-unverified",
+      "intel_eligible": null,
+      "reason": "Newer than the selected target but unavailable for inspection. It cannot be claimed as Intel-eligible, nor excluded as lacking Intel, without its binaries and a reference run."
+    },
+    {
+      "id": "logic-11.2.2-6387",
+      "version": "11.2.2",
+      "build": "6387",
+      "release_date": "not established from artifact",
+      "minimum_os": "14.4",
+      "documented_requirement": "Info.plist LSMinimumSystemVersion 14.4; every x86_64 slice LC_BUILD_VERSION minos 14.4.0",
+      "binary_inspected": true,
+      "mach_o_count": 75,
+      "x86_64_count": 75,
+      "arm64_count": 75,
+      "non_universal": 0,
+      "verdict": "selected-verified-x86_64",
+      "intel_eligible": true,
+      "reason": "All nested code items carry x86_64 and arm64, and the x86_64 minimum OS is below the last Intel macOS ceiling. The target remains provisional with respect to any newer unacquired candidate."
+    }
+  ],
+  "selected_confidence": {
+    "binary_identity": "high",
+    "architecture_coverage": "high",
+    "newest_eligible_claim": "provisional",
+    "acquisition_channel": "owner representation; receipt chain not verified",
+    "reference_execution": "blocked"
+  },
+  "evidence": {
+    "manifest": "docs/compat/logic-pro/evidence/P005/macho-inventory.json",
+    "manifest_sha256": "fb6026419fcaf0b34fbc0e6fa986cacbde1bb2d458f201d6773d3d62c5f2cbe9",
+    "artifact_sha256": "43346497170e233d2f0d3f62b81e05caa608c32c3dddc0f5004ac7d0026ef1b2",
+    "artifact_size_bytes": 1731643233
+  },
+  "official_sources": [
+    "https://support.apple.com/en-us/125029",
+    "https://support.apple.com/en-us/109503",
+    "https://itunes.apple.com/lookup?id=634148309&country=us",
+    "https://apps.apple.com/us/app/logic-pro/id634148309",
+    "https://developer.apple.com/documentation/macos-release-notes/macos-26_4-release-notes"
+  ]
+}

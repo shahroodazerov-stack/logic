@@ -1,0 +1,34 @@
+{
+  "schema": "darling.p005.arm-provisional.v1",
+  "phase": "P069",
+  "owner": "P069",
+  "subject_phase": "P005",
+  "status": "provisional",
+  "candidate": "logic-13.0",
+  "candidate_version": "13.0",
+  "candidate_release_date": "2026-11-05",
+  "binary_inspected": false,
+  "reference_hardware_available": false,
+  "verification_claimed": false,
+  "known_unknowns": [
+    "The 13.0 bundle has not been acquired or inspected.",
+    "The arm64 and arm64e slice sets are unknown.",
+    "The per-slice minimum-OS and SDK commands are unknown.",
+    "Nested XPC services, helpers, plug-ins, frameworks and extensions have not been enumerated.",
+    "The Apple silicon reference machine and reference project corpus are not established.",
+    "The full Apple-silicon-only feature delta and its expected behavior are not captured."
+  ],
+  "promotion_criteria": [
+    "Acquire the exact 13.0 bundle from an authorized channel and hash it.",
+    "Inspect every Mach-O arm64/arm64e slice, minimum OS, linkage and signature.",
+    "Run the P069 native reference corpus on an owner-controlled Apple silicon Mac.",
+    "Bind the resulting manifest and run evidence to the same artifact digest.",
+    "Reconcile Apple-silicon-only features against the Intel feature inventory."
+  ],
+  "expires_on": "2027-05-07",
+  "must_not_block": "This provisional ARM manifest is not evidence of ARM compatibility and does not block the P005 Intel target decision. P005 must not treat any unknown field as present or verified.",
+  "official_sources": [
+    "https://support.apple.com/en-us/125029",
+    "https://support.apple.com/en-us/109503"
+  ]
+}

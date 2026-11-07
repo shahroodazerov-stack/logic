@@ -1,0 +1,203 @@
+{
+  "schema": "darling.p005.targets.v1",
+  "phase": "P005",
+  "generated_at": "2026-11-07T00:00:00Z",
+  "inspection_date": "2026-11-07",
+  "repository": "shahroodazerov-stack/logic",
+  "selected_target": "logic-11.2.2-6387",
+  "latest_verified_is_provisional": true,
+  "provisional_reason": "The selected 11.2.2 bundle is the newest locally acquired candidate whose every Mach-O code item was inspected. Logic 12.4 is a newer release but was not acquired or inspected, so it is recorded as unverified rather than excluded. Logic 13.0 is documented by Apple as requiring Apple silicon and macOS 26.1, so it is excluded as an Intel target by vendor requirement, not by binary inspection.",
+  "candidates": [
+    {
+      "id": "logic-13.0",
+      "version": "13.0",
+      "build": null,
+      "bundle_id": "com.apple.logic10",
+      "channel": "Mac App Store / Apple Creator Studio",
+      "release_date": "2026-11-05",
+      "status": "excluded-by-vendor-requirement",
+      "architecture": "not inspected",
+      "minimum_os": "26.1",
+      "evidence": [
+        "https://support.apple.com/en-us/125029",
+        "https://itunes.apple.com/lookup?id=634148309&country=us",
+        "https://developer.apple.com/documentation/macos-release-notes/macos-26_4-release-notes"
+      ],
+      "reason": "Apple states Logic Pro for Mac 13.0 requires macOS 26.1 or later and a Mac with Apple silicon. macOS 26 is the last Intel-supported macOS release. No 13.0 binary was acquired, so this exclusion rests on the vendor requirement and is not a Mach-O finding."
+    },
+    {
+      "id": "logic-12.4",
+      "version": "12.4",
+      "build": null,
+      "bundle_id": "com.apple.logic10",
+      "channel": "Mac App Store",
+      "release_date": "2026-09-29",
+      "status": "not-acquired-unverified",
+      "architecture": "not inspected",
+      "minimum_os": "not established",
+      "evidence": [
+        "https://support.apple.com/en-us/109503",
+        "https://apps.apple.com/us/app/logic-pro/id634148309"
+      ],
+      "reason": "A newer release than 11.2.2, but no licensed 12.4 bundle was supplied or acquired. It cannot be called Intel-eligible or Intel-ineligible from documentation alone, and it cannot displace a verified target until its binaries and reference run are inspected."
+    },
+    {
+      "id": "logic-11.2.2-6387",
+      "version": "11.2.2",
+      "build": "6387",
+      "bundle_id": "com.apple.logic10",
+      "channel": "owner-supplied local DMG; Apple-signed Team ID F3LWYJ7GM7; _MASReceipt is zero bytes",
+      "release_date": "not established from the artifact",
+      "local_custody_date": "2026-11-06",
+      "status": "selected-verified-x86_64",
+      "architecture": "x86_64 + arm64 in all 75 Mach-O code items",
+      "minimum_os": "14.4",
+      "evidence": [
+        "docs/compat/logic-pro/evidence/P005/macho-inventory.json",
+        "docs/compat/logic-pro/evidence/P005/candidate-comparison.json"
+      ],
+      "reason": "The supplied DMG contains a complete Logic Pro.app with an Info.plist identifying com.apple.logic10 11.2.2 (6387), minimum macOS 14.4. Every one of the 75 detected Mach-O files is a two-slice x86_64/arm64 universal binary. This is the newest candidate for which eligibility was actually inspected."
+    }
+  ],
+  "selected": {
+    "id": "logic-11.2.2-6387",
+    "version": "11.2.2",
+    "build": "6387",
+    "bundle_id": "com.apple.logic10",
+    "minimum_os": "14.4",
+    "architecture": "universal x86_64 + arm64",
+    "x86_64_code_items": 75,
+    "arm64_code_items": 75,
+    "mach_o_code_items": 75,
+    "non_universal_code_items": 0,
+    "arm64e_code_items": 0,
+    "file_count": 69088,
+    "tree_sha256": "c1df84cd41738576086bdbc90c96862eb09213632bd15a82ed2f5a7492f8be5a",
+    "artifact": {
+      "file_name": "Logic Pro .dmg",
+      "size_bytes": 1731643233,
+      "sha256": "43346497170e233d2f0d3f62b81e05caa608c32c3dddc0f5004ac7d0026ef1b2"
+    },
+    "apfs_partition": {
+      "file_name": "LogicAPFS.img",
+      "size_bytes": 2604867584,
+      "sha256": "ba1842e3dde7699e215ab7388d755fe8656bac4ec65c318fb4e45fd00a5af02c"
+    },
+    "main_executable": {
+      "path": "Logic Pro.app/Contents/MacOS/Logic Pro",
+      "sha256": "6b0db2c59f5783b389732f8cc15deb4fcb24ace6806153df9189c7723e17a900",
+      "slices": {
+        "x86_64": {
+          "build": "14.4.0",
+          "sdk": "15.2.0",
+          "cdhash_sha256": "441416332591015f1e51143f7af00b950265f94ef15ae0623a5e43b1153213f4"
+        },
+        "arm64": {
+          "build": "14.4.0",
+          "sdk": "15.2.0",
+          "cdhash_sha256": "96d19b3be3ffcd6edef7605610c4f82b3f65151973b7a2c91b447643596cabe9"
+        }
+      }
+    }
+  },
+  "evidence": {
+    "manifest": {
+      "path": "docs/compat/logic-pro/evidence/P005/macho-inventory.json",
+      "sha256": "fb6026419fcaf0b34fbc0e6fa986cacbde1bb2d458f201d6773d3d62c5f2cbe9"
+    },
+    "candidate_comparison": {
+      "path": "docs/compat/logic-pro/evidence/P005/candidate-comparison.json"
+    },
+    "reference_launch": {
+      "path": "docs/compat/logic-pro/evidence/P005/reference-launch.json",
+      "status": "BLOCKED"
+    },
+    "arm_provisional": {
+      "path": "docs/compat/logic-pro/evidence/P005/arm-provisional.json",
+      "owner": "P069",
+      "status": "provisional"
+    },
+    "p004_acceptance": {
+      "path": "docs/compat/logic-pro/evidence/P004/acceptance-20261107.json",
+      "sha256": "48f9c93f639923301d465d8ea849f3f57898f535403ba215f0c400975ea06f93"
+    }
+  },
+  "reconciliation": {
+    "channel": {
+      "declared": "owner-supplied local DMG",
+      "bundle_team_id": "F3LWYJ7GM7",
+      "mas_receipt_bytes": 0,
+      "receipt_chain_verified": false,
+      "note": "The app is Apple-signed and its CodeResources blob is present, but the _MASReceipt/receipt file is zero bytes. The owner represents the copy as licensed; the gate records the receipt limitation and does not claim independent App Store purchase verification."
+    },
+    "os": {
+      "info_minimum": "14.4",
+      "x86_64_slice_minimum": "14.4.0",
+      "sdk": "15.2.0",
+      "maximum_intel_macos": "26.x",
+      "note": "Every x86_64 slice declares macOS 14.4.0. Apple states macOS 26 is the last release supporting Intel Macs, so a future target with minos above 26 is not Intel-eligible."
+    },
+    "architecture": {
+      "x86_64_code_items": 75,
+      "arm64_code_items": 75,
+      "arm64e_code_items": 0,
+      "non_universal_code_items": 0,
+      "mac_catalyst_slices": 2,
+      "note": "All 75 Mach-O files carry x86_64 and arm64. Two slices in EmbeddedRemoteConfiguration declare the macCatalyst platform; they remain universal and are recorded separately from native macOS."
+    },
+    "features": {
+      "intel_supported": "The binary contains a native x86_64 slice for every code item.",
+      "apple_silicon_only": [
+        "Stem Splitter",
+        "ChromaGlow",
+        "most Mastering Assistant presets"
+      ],
+      "note": "Apple documents these features as unavailable on Intel Macs or under Rosetta. Their absence on an Intel reference is not an Intel-runtime failure and belongs to the P069 ARM feature inventory."
+    }
+  },
+  "upgrade_review_triggers": [
+    "A new Logic Pro release or a changed App Store build number.",
+    "A changed DMG or APFS hash for the selected target.",
+    "Any Mach-O without an x86_64 slice, or an increase in the minimum OS of an x86_64 slice above the reference macOS.",
+    "A changed bundle identifier, signing Team ID, or receipt state.",
+    "A changed Apple Intel-support or Rosetta-support statement.",
+    "A new candidate release that could displace the selected target."
+  ],
+  "arm_research": {
+    "owner": "P069",
+    "status": "provisional",
+    "candidate": "logic-13.0",
+    "binary_inspected": false,
+    "reference_hardware_available": false,
+    "known_unknowns": [
+      "The 13.0 binary manifest has not been inspected.",
+      "The 13.0 arm64/arm64e slice set and minimum-OS commands are unknown.",
+      "The Apple silicon reference machine and reference project corpus are not established.",
+      "Apple-silicon-only features and their expected behavior have not been captured.",
+      "The full ARM feature delta remains a P069 obligation."
+    ],
+    "must_not_block": "P005's Intel target decision does not require the ARM manifest, and no ARM verification is claimed."
+  },
+  "reference_mac": {
+    "status": "BLOCKED",
+    "reason": "No Apple-branded Intel Mac owned or controlled by the project is available for the required cold launch and project-open test. A GitHub-hosted macOS Intel runner is not an owned/controlled Apple computer under the supplied licence, and uploading the licensed DMG to hosted storage would not satisfy the project's reference-Mac requirement.",
+    "required_evidence": [
+      "hardware model and board identifier",
+      "macOS build and uname -m",
+      "pre-run and post-run app SHA-256 and cdhash",
+      "cold launch result",
+      "project-open result against a hashed project",
+      "crash-free log window and system log excerpt",
+      "operator and timestamp"
+    ]
+  },
+  "official_sources": [
+    "https://support.apple.com/en-us/109503",
+    "https://support.apple.com/en-us/125029",
+    "https://apps.apple.com/us/app/logic-pro/id634148309",
+    "https://support.apple.com/en-us/102527",
+    "https://support.apple.com/en-us/120406",
+    "https://developer.apple.com/documentation/apple-silicon/building-a-universal-macos-binary",
+    "https://developer.apple.com/documentation/macos-release-notes/macos-26_4-release-notes"
+  ]
+}

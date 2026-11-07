@@ -1,6 +1,6 @@
 # LINUX-LOGIC-PRO: Logic Pro on x86_64 Linux
 
-> **Status note (2026-11-07):** P004 is **PASSED under mission acceptance** on official run 42363715093 at tested source `b6bb10dc` / publication `2613f77`. Statements below that describe P004 as "NOT PASSED" or "not started" are historical records from the date of that entry; the dashboard, phase index and P004 entry carry the current status. The predecessor reviews are automated `github-actions[bot]` records, not a human independent sign-off.
+> **Status note (2026-11-07):** P004 is **PASSED under mission acceptance** on official run 42363715093 at tested source `b6bb10dc` / publication `2613f77`. P005 is **BLOCKED, not passed**: its target, Mach-O, candidate, channel/OS/architecture, provisional-ARM and P004-preservation criteria pass, but the required owner-controlled Intel Mac cold launch and project-open has not been performed. Statements below that describe P004 as "NOT PASSED" or P005 as "not started" are historical records from the date of that entry; the dashboard, phase index and phase entries carry the current status. The predecessor reviews are automated `github-actions[bot]` records, not a human independent sign-off.
 
 **Canonical upstream repository:** [boop-bip80/LINUX-LOGIC-PRO](https://github.com/boop-bip80/LINUX-LOGIC-PRO). **Active qualification repository from P004 onward:** [shahroodazerov-stack/logic](https://github.com/shahroodazerov-stack/logic), default branch **`main`**. The November 6, 2026 consolidation preserves all 16 previous branch heads through pull requests. P001, P002 and P003 retain their recorded independent acceptance; P004 is **PASSED under mission acceptance** on the official run cited in its [acceptance record](docs/compat/logic-pro/evidence/P004/acceptance-20261107.json). See the [consolidation record](docs/compat/logic-pro/branch-consolidation-20261106.md).
 
@@ -23,9 +23,9 @@ The practical meaning of “fully working” is specified below. A window appear
 | Source baseline inspected | [`3447ff5ab8e837ea54a13a506c60d34d77e2bd15`](https://github.com/boop-bip80/MAC-OS-EMULATION/tree/3447ff5ab8e837ea54a13a506c60d34d77e2bd15) |
 | Implementation phases | 96, numbered P001–P096 |
 | Phases passed | **4 / 96: P001, P002, P003 and P004.** P001/P002 remain accepted at `d58cca51`. P003 G1–G4 are independently accepted at exact merged [`78454aa`](https://github.com/boop-bip80/MAC-OS-EMULATION/commit/78454aa22fac577295b66342ac2c8a766358bc02) on **2026-11-06 11:31:25 UTC**; [five-wave exact-master acceptance](docs/compat/logic-pro/evidence/P003/five-wave-hardening-20261106.md). P004 is accepted at tested source `b6bb10dc` / publication `2613f77` by [mission acceptance](docs/compat/logic-pro/evidence/P004/acceptance-20261107.json); its predecessor reviews are automated CI records, not a human independent sign-off. Prior acceptance at `4622a939` is preserved below. |
-| Current phase | **P003 PASSED; P004 PASSED under mission acceptance at tested source `b6bb10dc` / publication `2613f77`.** Next permitted phase: **P005, NOT STARTED**. P004's [acceptance record](docs/compat/logic-pro/evidence/P004/acceptance-20261107.json) cites run 42363715093, gate job 128384531793 and gate artifact 13571881371; its predecessor reviews are automated CI, not human independent. P003 acceptance remains tied to the original [five-wave exact-master review](docs/compat/logic-pro/evidence/P003/five-wave-hardening-20261106.md) and [run 42206518968](https://github.com/boop-bip80/MAC-OS-EMULATION/actions/runs/42206518968). |
-| Latest Intel-compatible Logic build | **Unverified; resolve in P005 using actual binaries and native execution** |
-| Latest ARM Logic build to qualify | **Preliminary release research in P005; complete binary manifest and native reference required in P069** |
+| Current phase | **P004 PASSED; P005 BLOCKED on the reference-Intel-Mac launch.** P005's target lock is evidenced at Logic Pro 11.2.2 (6387), but phase acceptance is withheld because no owner-controlled Intel Mac cold launch/project-open exists. P004's [acceptance record](docs/compat/logic-pro/evidence/P004/acceptance-20261107.json) cites run 42363715093, gate job 128384531793 and gate artifact 13571881371; its predecessor reviews are automated CI, not human independent. P003 acceptance remains tied to the original [five-wave exact-master review](docs/compat/logic-pro/evidence/P003/five-wave-hardening-20261106.md) and [run 42206518968](https://github.com/boop-bip80/MAC-OS-EMULATION/actions/runs/42206518968). |
+| Latest Intel-compatible Logic build | **Logic Pro 11.2.2 (6387) verified universal x86_64 + arm64, minimum macOS 14.4; newest inspected candidate, provisional against unacquired 12.4.** Reference execution still blocked. |
+| Latest ARM Logic build to qualify | **Logic Pro 13.0 is the provisional P069 candidate; no ARM binary was inspected and no ARM verification is claimed.** |
 | Actual Logic execution on this fork | **Not demonstrated by this audit** |
 | Intel release qualification | NOT STARTED; release gate P068 |
 | ARM-on-x86 release qualification | NOT STARTED; release gate P096 |
@@ -34,7 +34,7 @@ The practical meaning of “fully working” is specified below. A window appear
 | Current build blocker | **None within the accepted P003 scope.** All four original gates independently pass. The 138 differing installed files / 4,366 different bytes are completely enumerated and rehashed; precise per-byte causes and whole-build byte identity are **not** established. Broader application/API compatibility remains unverified. P004's CI gate is accepted; it makes no Logic execution claim. |
 | Historical regressions | `5e08de5` failed P001 source citations and blocked P003. Starting source `c7ef7fe4` additionally advanced 14 recursive pins beyond the accepted lock; both [P002 jobs in run 42150490608](https://github.com/boop-bip80/MAC-OS-EMULATION/actions/runs/42150490608) failed. [Original failed artifacts and explicit pin review](docs/compat/logic-pro/evidence/P002/requalification-20261105/README.md) remain preserved. |
 | Current implementation owner | Prior P003 acceptance used `/root` and 16 distinct subagents across five waves, reviewed by `/root/wave5_acceptance` at `4622a939`. This later hardening used six subagent streams over five waves and 23 incrementally pushed PR commits; final exact-master non-author reviewer `/root/w1_provenance`. [five-wave exact-master acceptance](docs/compat/logic-pro/evidence/P003/five-wave-hardening-20261106.md). |
-| Next required action | **P004 is accepted; do not begin P005 in this pass.** The next permitted phase is **P005, NOT STARTED**, and it begins only on explicit instruction. |
+| Next required action | **P005 is BLOCKED, not passed.** Run [the reference capture](tools/compat/logic-pro/capture_reference_launch.sh) on an owner-controlled Intel Mac with the pinned 11.2.2 DMG and return the hash-bound record. Do not begin P006 until the P005 gate passes. |
 
 **All source findings in this initial document are static findings at the recorded revision. No Logic binary, sound library, reference Mac result, Linux audio measurement, or end-to-end execution result was supplied for the audit.** Therefore the first actual failure encountered by a particular Logic installation remains unknown. The plan deliberately starts by making that failure reproducible.
 
@@ -225,7 +225,7 @@ Each row links to the complete implementation and pass criteria below. Initial s
 | [P002](#p002) | Make every submodule reproducibly obtainable | **PASSED at `d58cca51`**, independently accepted 2026-11-06 04:29:24 UTC after P001; all four original gates and five waves complete. [Acceptance](docs/compat/logic-pro/evidence/P002/requalification-20261105/wave5-replay/acceptance.json). P003 and P004 have now passed; next permitted phase: P005, not started. |
 | [P003](#p003) | Pin a complete GUI-capable build and installation | **PASSED at `78454aa`**, exact-master G1–G4 independently accepted **2026-11-06 11:31:25 UTC**; [five-wave exact-master acceptance](docs/compat/logic-pro/evidence/P003/five-wave-hardening-20261106.md) and [run 42206518968](https://github.com/boop-bip80/MAC-OS-EMULATION/actions/runs/42206518968). Previous acceptance at `4622a939` remains historical. P004 has since passed under mission acceptance; its automated-review caveat is recorded there. |
 | [P004](#p004) | Establish CI that cannot manufacture compatibility success | **PASSED (mission acceptance) at `b6bb10dc` / `2613f77`**; official run 42363715093, gate job 128384531793, gate artifact 13571881371. [Acceptance](docs/compat/logic-pro/evidence/P004/acceptance-20261107.json), [negative controls](docs/compat/logic-pro/evidence/P004/negative-controls-20261107.json). Automated CI review, not independent human. |
-| [P005](#p005) | Identify and lock the newest eligible Logic targets | NOT STARTED |
+| [P005](#p005) | Identify and lock the newest eligible Logic targets | **BLOCKED: 7/8 criteria PASS; reference-Intel-Mac launch/project-open missing.** Target locked at Logic Pro 11.2.2 (6387), all 75 Mach-O items universal, 12.4 unverified, 13.0 excluded by vendor requirement, ARM hand-off provisional to P069. [Target selection](docs/compat/logic-pro/target-selection.md), [manifest](docs/compat/logic-pro/evidence/P005/macho-inventory.json). |
 | [P006](#p006) | Build reference-Mac evidence and canonical workloads | NOT STARTED |
 | [P007](#p007) | Map the complete reachable application dependency closure | NOT STARTED |
 | [P008](#p008) | Make crashes, hangs, and false-success stubs observable | NOT STARTED |
@@ -1011,7 +1011,7 @@ The next exact candidate preserves every assertion and requires the original com
 
 ### P005 — Identify and lock the newest eligible Logic targets
 
-**Status:** NOT STARTED.
+**Status:** **BLOCKED on the reference-Intel-Mac launch.** The target lock, binary manifest, candidate comparison, channel/OS/architecture reconciliation, provisional ARM hand-off and P004 preservation pass. The required cold launch and project-open on an owner-controlled Intel Mac has not been performed, so P005 is not accepted.
 
 **Depends on:** P004 (PASSED).
 
@@ -1028,14 +1028,14 @@ The next exact candidate preserves every assertion and requires the original com
 
 **Verification and pass gate:**
 
-- [ ] The Intel target manifest contains inspected binary metadata and reproducible hashes; preliminary ARM information is clearly labeled and every unverified ARM requirement is assigned to P069.
-- [ ] Evidence establishes the newest eligible x86 candidate among the current release candidates reviewed; unresolved acquisition or eligibility blocks the claim.
-- [ ] The x86 target completes a reference-Intel-Mac launch and project-open test; no ARM execution success is claimed without separate evidence.
-- [ ] Distribution-channel, OS, architecture, and feature differences are explicitly reconciled.
+- [x] The Intel target manifest contains inspected binary metadata and reproducible hashes; preliminary ARM information is clearly labeled and every unverified ARM requirement is assigned to P069. Evidence: 75/75 universal Mach-O items, artifact/APFS/tree hashes frozen, ARM manifest owned by P069.
+- [x] Evidence establishes the newest eligible x86 candidate among the current release candidates reviewed; unresolved acquisition or eligibility blocks the claim. Evidence: 11.2.2 (6387) is selected as the newest **inspected** candidate; 12.4 remains explicitly unacquired/unverified; 13.0 is excluded by Apple's Apple-silicon-only requirement. The claim is provisional, not "newest compatible."
+- [ ] The x86 target completes a reference-Intel-Mac launch and project-open test; no ARM execution success is claimed without separate evidence. **BLOCKED:** no owner-controlled Intel Mac is available; no launch or project-open is claimed.
+- [x] Distribution-channel, OS, architecture, and feature differences are explicitly reconciled. Evidence: zero-byte `_MASReceipt` limitation recorded, macOS 14.4 floor, 150 slices (148 macOS + 2 macCatalyst), Apple-silicon-only features assigned to the ARM inventory.
 
 **Required evidence:** `docs/compat/logic-pro/evidence/P005/` metadata reports, candidate comparison, reference launch results, and official source links; no proprietary bundles committed.
 
-**On failure/next action:** Resolve access or eligibility; never substitute a guessed version. Then begin P006.
+**On failure/next action:** The only blocker is reference execution, not access or eligibility. Run `tools/compat/logic-pro/capture_reference_launch.sh` on an owner-controlled Intel Mac with the pinned DMG, then re-run the P005 gate. Never substitute a guessed version or a hosted runner. Do not begin P006 until the gate passes.
 
 **README handover:** Publish exact selected versions/builds and confidence, outstanding blockers, and the P006 reference matrix.
 
