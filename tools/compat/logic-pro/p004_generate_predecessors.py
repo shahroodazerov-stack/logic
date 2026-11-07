@@ -94,8 +94,8 @@ def read_contract(path: Path) -> dict:
     return data
 
 
-def run_at(repository: str, commit: str, workflow: str, token: str) -> dict:
-    """Find exactly one completed push/main run of this workflow at the commit."""
+def run_at(repository: str, commit: str, workflow: str, token: str) -> dict | None:
+    """Find the one push/main run of this workflow; None while it is pending."""
     query = urllib.parse.urlencode({"head_sha": commit, "event": "push", "per_page": 100})
     seen: list[dict] = []
     for page in range(1, MAX_PAGES + 1):
@@ -113,10 +113,13 @@ def run_at(repository: str, commit: str, workflow: str, token: str) -> dict:
     run = matches[0]
     if run.get("event") != "push" or run.get("head_branch") != "main":
         raise ReviewError(f"{workflow} at {commit}: run is not a main push")
-    if run.get("status") != "completed" or run.get("conclusion") != "success":
-        raise ReviewError(f"{workflow} at {commit}: run did not complete successfully")
     if run.get("head_sha") != commit:
         raise ReviewError(f"{workflow} at {commit}: run head_sha disagrees")
+    # A queued or in-progress predecessor is pending, not a failed review.
+    if run.get("status") != "completed":
+        return None
+    if run.get("conclusion") != "success":
+        raise ReviewError(f"{workflow} at {commit}: run did not complete successfully")
     return run
 
 
@@ -206,14 +209,18 @@ def main(argv: list[str] | None = None) -> int:
             if phase in runs:
                 continue
             try:
-                runs[phase] = run_at(
+                found = run_at(
                     repository, args.commit,
                     contract["predecessor_workflows"][phase], token)
             except ReviewError as exc:
                 if "expected one push run, found 0" in str(exc):
                     missing.append(phase)
-                else:
-                    raise
+                    continue
+                raise
+            if found is None:
+                missing.append(phase)
+            else:
+                runs[phase] = found
         if not missing:
             break
         if time.monotonic() >= deadline:
