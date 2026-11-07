@@ -26,7 +26,37 @@ jobs:
     env:
       ORIGINAL_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
     steps:
+      - name: Detect accepted-mode P004 run with no toolchain artifact by design
+        id: mode
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event.workflow_run.name }}" != "P004 fail-closed compatibility qualification" ]]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          accepted=$(python3 - "$GITHUB_REPOSITORY" "$ORIGINAL_RUN_ID" <<'PY'
+          import json,os,sys,urllib.request
+          base=f"https://api.github.com/repos/{sys.argv[1]}/actions/runs/{sys.argv[2]}/artifacts?per_page=100"
+          request=urllib.request.Request(base,headers={"Authorization":"Bearer "+os.environ["GITHUB_TOKEN"],
+                                           "Accept":"application/vnd.github+json",
+                                           "User-Agent":"darling-original-artifact-readback"})
+          with urllib.request.urlopen(request,timeout=60) as response:
+              data=json.load(response)
+          print(sum(1 for item in data.get("artifacts",[])
+                    if item.get("name","").startswith("p004-accepted-publication-")))
+          PY
+          )
+          if [[ "$accepted" -gt 0 ]]; then
+            echo "P004 is in accepted-publication mode: it produced no toolchain artifact by design." >&2
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Checkout trusted main transport code
+        if: steps.mode.outputs.skip != 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: main
@@ -34,6 +64,7 @@ jobs:
           submodules: false
       - name: Download and verify original ZIP without altering a byte
         id: export
+        if: steps.mode.outputs.skip != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
@@ -43,6 +74,7 @@ jobs:
             --repository "$GITHUB_REPOSITORY" --run-id "$ORIGINAL_RUN_ID" \
             --output "$RUNNER_TEMP/original-zip"
       - name: Preserve original identity and reassembly manifest
+        if: steps.mode.outputs.skip != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: original-toolchain-${{ env.ORIGINAL_RUN_ID }}-index
@@ -50,6 +82,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Preserve original ZIP part 0
+        if: steps.mode.outputs.skip != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: original-toolchain-${{ env.ORIGINAL_RUN_ID }}-part-000
@@ -58,7 +91,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Preserve original ZIP part 1
-        if: steps.export.outputs.part_count >= 2
+        if: steps.mode.outputs.skip != 'true' && steps.export.outputs.part_count >= 2
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: original-toolchain-${{ env.ORIGINAL_RUN_ID }}-part-001
@@ -67,7 +100,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Preserve original ZIP part 2
-        if: steps.export.outputs.part_count >= 3
+        if: steps.mode.outputs.skip != 'true' && steps.export.outputs.part_count >= 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: original-toolchain-${{ env.ORIGINAL_RUN_ID }}-part-002
@@ -76,7 +109,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Preserve original ZIP part 3
-        if: steps.export.outputs.part_count >= 4
+        if: steps.mode.outputs.skip != 'true' && steps.export.outputs.part_count >= 4
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: original-toolchain-${{ env.ORIGINAL_RUN_ID }}-part-003
