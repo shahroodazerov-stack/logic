@@ -1,0 +1,116 @@
+{
+  "schema": "darling.p004.acceptance.v1",
+  "phase": "P004",
+  "title": "Establish CI that cannot manufacture compatibility success",
+  "date": "2026-11-07",
+  "status": "PASSED",
+  "repository": "shahroodazerov-stack/logic",
+  "tested_source_commit": "b6bb10dcf39d83f97630ebd5800efd2d4ee66b24",
+  "publication_commit": "2613f775de02a20b4d7e6e7deecacdab912267d5",
+  "gate_run": {
+    "run_id": 42363715093,
+    "run_attempt": 1,
+    "event": "push",
+    "head_branch": "main",
+    "head_sha": "2613f775de02a20b4d7e6e7deecacdab912267d5",
+    "workflow_path": ".github/workflows/compat.yml",
+    "conclusion": "success",
+    "url": "https://github.com/shahroodazerov-stack/logic/actions/runs/42363715093",
+    "gate_job": "gate-validation",
+    "gate_job_id": 128384531793,
+    "gate_job_conclusion": "success"
+  },
+  "artifacts": {
+    "gate_bundle": {
+      "id": 13571881371,
+      "name": "p004-gate-b6bb10dcf39d83f97630ebd5800efd2d4ee66b24",
+      "size_bytes": 95892,
+      "sha256": "f5b8d20e8a76cbc387d5d811e5e4b399507be4c83e002f0a2cab5a2a085b9e0d",
+      "expired": false
+    },
+    "gate_report": {
+      "id": 13571678450,
+      "name": "p004-gate-report-b6bb10dcf39d83f97630ebd5800efd2d4ee66b24",
+      "size_bytes": 3114,
+      "sha256": "4c3efc4cd679b5d8399b943c4a6689eb66c06614b6cca1e219cec0329205d2f8",
+      "expired": false
+    }
+  },
+  "gate_result": {
+    "status": "PASS",
+    "phase_acceptance": "READY FOR REVIEW",
+    "failures": [],
+    "blockers": [],
+    "checked_file_count": 995,
+    "criteria": [
+      "artifact-inventory",
+      "required-stage-roles",
+      "hosted-producer-jobs",
+      "source-suite-floors",
+      "source-total-floor",
+      "frozen-fault-matrix",
+      "source-equivalence-a-to-b",
+      "exact-source-predecessors",
+      "gate-validator"
+    ],
+    "all_criteria_verdict": "PASS"
+  },
+  "frozen_suite_floors": {
+    "baseline": 174,
+    "submodules": 115,
+    "build": 224,
+    "harness": 110,
+    "evidence": 49,
+    "source_total": 672
+  },
+  "official_job_measurements": {
+    "baseline": 183,
+    "submodules": 116,
+    "build": 225,
+    "harness": 110,
+    "evidence": 49,
+    "source_total": 683,
+    "note": "No floor changed. Every suite is at or above its frozen floor; each job reports discovered == executed == passed, so the deltas are additional discovery, not a selection reduction against the frozen contract."
+  },
+  "review_of_record": {
+    "kind": "automated CI review",
+    "reviewer": "github-actions[bot]",
+    "review_runs": {
+      "P001": 42360791202,
+      "P002": 42360791214,
+      "P003": 42360791174
+    },
+    "review_workflow": ".github/workflows/p004-predecessor-review.yml",
+    "independent_human_review": false,
+    "disclosure": "The three predecessor review records were generated and signed by github-actions[bot] from the exact hosted runs. They are not a human independent sign-off. Under the mission rule that outside review must not block development, this automated CI review is the review of record; no independent-human claim is made."
+  },
+  "readme_gate_checklist": {
+    "clean_build_and_p003_probes_recorded": {
+      "verdict": "PASS",
+      "evidence": "source/toolchain/build-a/build-b jobs in run 42363715093; 183/116/225/110/49 suites; 683 discovered and 683 executed"
+    },
+    "intentional_faults_detected": {
+      "verdict": "PASS",
+      "evidence": "frozen fault matrix: wrong-result, crash, hang, missing-callback, missing-executable, fake-success all detected; positive control passed"
+    },
+    "missing_runner_fixture_or_skipped_job_blocks": {
+      "verdict": "PASS",
+      "evidence": "harness suite includes missing-runner, skipped-case and timeout rejection tests; local missing-stage control returned BLOCKED, never PASS"
+    },
+    "gate_rejects_incomplete_predecessor_or_evidence": {
+      "verdict": "PASS",
+      "evidence": "local negative controls: tampered review FAIL, mutated floor FAIL, mutated suite count FAIL, missing stage BLOCKED; exact evidence positive control PASS"
+    }
+  },
+  "phase_acceptance_semantics": "The validator emits phase_acceptance=READY FOR REVIEW by design: its PASS certifies that the evidence, hashes, suites, faults, exact-source predecessors and hosted jobs bind to the tested source. It does not certify an independent human. This dated record is the separate mission acceptance that joins that gate PASS, so P004 counts as PASSED for the mission while the independent-human caveat remains explicit.",
+  "negative_controls": {
+    "record": "docs/compat/logic-pro/evidence/P004/negative-controls-20261107.json",
+    "status": "PASS",
+    "all_required_mutations_rejected": true
+  },
+  "limits": [
+    "This is a synthetic P004 gate acceptance, not a Logic Pro functionality claim.",
+    "No independent human reviewer signed this phase; the reviewer records are automated CI.",
+    "Phase P005 was not started in this pass."
+  ]
+}

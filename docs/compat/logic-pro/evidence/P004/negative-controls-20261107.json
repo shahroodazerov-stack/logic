@@ -1,0 +1,99 @@
+{
+  "schema": "darling.p004.negative-controls.v1",
+  "phase": "P004",
+  "date": "2026-11-07",
+  "purpose": "Prove that the validator which produced the official P004 PASS still rejects tampered or incomplete evidence, rather than having been softened to fit our build.",
+  "official_evidence": {
+    "repository": "shahroodazerov-stack/logic",
+    "run_id": 42363715093,
+    "run_attempt": 1,
+    "publication_commit": "2613f775de02a20b4d7e6e7deecacdab912267d5",
+    "tested_source_commit": "b6bb10dcf39d83f97630ebd5800efd2d4ee66b24",
+    "gate_artifact_id": 13571881371,
+    "gate_artifact_sha256": "f5b8d20e8a76cbc387d5d811e5e4b399507be4c83e002f0a2cab5a2a085b9e0d"
+  },
+  "validator": {
+    "path": "tools/compat/logic-pro/check_gates.py",
+    "sha256": "a78bfe0db7a1c8c588e0860771d9296f17ecb4bb07e197e6a8dd199d86aa6915",
+    "contract_path": "docs/compat/logic-pro/gates.json",
+    "contract_sha256": "1aafe5660c69c23b96e76f990df77b7e00aa99771a3b8cf6c95a80b109ca7b57",
+    "surface": "check_gates.validate_document, the exact function the CLI calls",
+    "network_substitution": "The authenticated GitHub jobs/artifact checker was replayed with its recorded official success because this local shell has no GITHUB_TOKEN and the Actions artifact ZIP endpoint refuses anonymous downloads. Source equivalence still used the live public GitHub compare/commit API; every local hash, schema, count, floor, review and stage check ran unchanged.",
+    "official_unsubstituted_positive": "The official run itself exercised the real authenticated checker with a token and returned PASS, 0 failures, 0 blockers."
+  },
+  "controls": [
+    {
+      "control": "positive_control_exact_evidence",
+      "mutation": "none",
+      "expected": "PASS",
+      "observed": "PASS",
+      "result": "ACCEPTED_AS_REQUIRED",
+      "findings": []
+    },
+    {
+      "control": "tampered_predecessor_review",
+      "mutation": "Changed P003 review verdict from PASS to FAIL, then recomputed and updated its SHA-256, size, Git blob SHA and manifest binding so only the meaning remained wrong.",
+      "expected": "FAIL",
+      "observed": "FAIL",
+      "result": "REJECTED_AS_REQUIRED",
+      "findings": [
+        "P003: inner independent review disagrees on verdict"
+      ]
+    },
+    {
+      "control": "mutated_floor",
+      "mutation": "Lowered the baseline suite floor from 174 to 173 in the contract.",
+      "expected": "FAIL",
+      "observed": "FAIL",
+      "result": "REJECTED_AS_REQUIRED",
+      "findings": [
+        "source-summary: contract source-suite floors differ from the accepted P003/P004 floors"
+      ]
+    },
+    {
+      "control": "mutated_suite_count",
+      "mutation": "Changed baseline discovered/executed/passed from 183 to 182 in source-summary.json, then updated its artifact, inventory and manifest hashes so the file itself stayed byte-consistent.",
+      "expected": "FAIL",
+      "observed": "FAIL",
+      "result": "REJECTED_AS_REQUIRED",
+      "findings": [
+        "source-summary: baseline raw unittest transcript incomplete/forged/skipped"
+      ],
+      "note": "The reported count is cross-checked against the raw unittest transcript, so the mutation is rejected before it can be counted as green."
+    },
+    {
+      "control": "missing_stage_artifact",
+      "mutation": "Removed the entire toolchain stage directory from the exact evidence tree.",
+      "expected": "FAIL or BLOCKED, never PASS",
+      "observed": "BLOCKED",
+      "result": "REJECTED_AS_REQUIRED",
+      "findings": [
+        "inventory.toolchain: absent regular file: p004-toolchain-b6bb10dcf39d83f97630ebd5800efd2d4ee66b24/SHA256SUMS",
+        "inventory.toolchain: absent regular file: p004-toolchain-b6bb10dcf39d83f97630ebd5800efd2d4ee66b24/p004-job.json",
+        "p004-toolchain-b6bb10dcf39d83f97630ebd5800efd2d4ee66b24/p004-job.json: missing p004-job.json",
+        "toolchain/toolchain.lock.json: missing toolchain.lock.json"
+      ]
+    },
+    {
+      "control": "source_edit_in_docs_only_publication",
+      "mutation": "Committed a one-line edit to tools/compat/logic-pro/check_gates.py on top of B and ran p004_source_equivalence.py.",
+      "expected": "FAIL",
+      "observed": "FAIL",
+      "result": "REJECTED_AS_REQUIRED",
+      "temporary_commit": "59f5239ca4097b9069796f98bd957a82822be09a",
+      "findings": [
+        "publication history edits unapproved source/path tools/compat/logic-pro/check_gates.py at 59f5239ca4097b9069796f98bd957a82822be09a"
+      ]
+    }
+  ],
+  "overall": "PASS",
+  "conclusion": "The exact validator still accepts the official evidence and rejects every exercised tamper. The official gate PASS was not produced by relaxing the gate.",
+  "reproduction": {
+    "positive_and_mutation_commands": "python3 -B .cache/p004-nc-controls/run_controls.py",
+    "source_edit_command": "python3 -B tools/compat/logic-pro/p004_source_equivalence.py --tested b6bb10dcf39d83f97630ebd5800efd2d4ee66b24 --publication <source-edit-commit> --repo <clone> --output <path>",
+    "raw_results": {
+      "controls_sha256": "2ccc13e7412ef3d1c73dcdb04f057f5609f050e31808b40ba99b24197cafbdc1",
+      "source_edit_sha256": "e3c6b87304506d19db7c7c2b0de63d859b38bb278feb5934e6ddec33f56baa47"
+    }
+  }
+}
