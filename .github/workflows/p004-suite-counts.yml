@@ -1,0 +1,62 @@
+name: P004 Linux suite counts
+
+# Verification-only workflow for the P004 suite-floor reconciliation. It runs
+# the five suites on the same ubuntu-22.04 runner the gate requires and prints
+# the exact unittest counts. It does not publish evidence or claim a phase pass.
+on:
+  push:
+    branches: [ci/p004-linux-verification]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  suites:
+    name: suites (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout the verification branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+
+      - name: Use the gate Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Run every P004 suite and print its measured count
+        shell: bash
+        run: |
+          set -uo pipefail
+          status=0
+          for suite in baseline submodules build harness evidence; do
+            log="$RUNNER_TEMP/${suite}.log"
+            echo "::group::${suite}"
+            python3 -u -B -m unittest discover \
+              -s "tests/compat/logic-pro/${suite}" -p 'test_*.py' -v 2>&1 |
+              tee "$log"
+            rc=${PIPESTATUS[0]}
+            echo "SUITE ${suite} EXIT ${rc}"
+            grep -E '^Ran [0-9]+ tests|^OK|^FAILED|^NO TESTS RAN' "$log" || true
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - name: Preserve the per-suite transcripts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p004-suite-logs
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: error
+          retention-days: 30

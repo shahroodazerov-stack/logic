@@ -1,0 +1,88 @@
+{
+  "schema": "darling.p004.implementation-record.v1",
+  "phase": "P004",
+  "wave": 2,
+  "author": "freebuff-agent",
+  "recorded_at": "2026-11-07T03:46:49Z",
+  "phase_acceptance": "NOT_EVALUATED",
+  "scope": "Local hardening of the P004 gate, fault runner and frozen source-suite floors. No hosted run, artifact review or independent acceptance is claimed.",
+  "findings_addressed": [
+    "Wave 1 gate audit: hash-verified predecessor review bytes were never checked for their PASS semantics.",
+    "Wave 1 fault audit: hang timing evidence could be absent, negative, non-finite or absurdly unbounded and still pass.",
+    "Wave 1 fault audit: a detector that exited without a report could leave a previous passing report in place.",
+    "P003 accepted floors were duplicated at stale, lower values (143/97/151) in P004 CI and validator code.",
+    "The contract source-job count could disagree with the sum of the frozen source-suite floors."
+  ],
+  "changes": [
+    "tools/compat/logic-pro/check_gates.py: validate_predecessor_review now compares every review schema field, the exact required job set, successful job conclusions, phase, source SHA, run, workflow, reviewer, author and review time with the outer acceptance record.",
+    "tools/compat/logic-pro/check_gates.py: validate_fault_timing requires a non-boolean timeout in 0.1-10 seconds and a positive elapsed time; a hang must not complete pre-deadline and elapsed time must remain consistent with the declared deadline. Bounded range comparisons replace math.isfinite so an arbitrarily large JSON integer fails the oracle instead of raising OverflowError.",
+    "tools/compat/logic-pro/check_gates.py: ACCEPTED_SOURCE_SUITE_FLOORS is frozen to the P003 accepted counts plus the reviewed P004 harness count; a contract that differs fails.",
+    "tools/compat/logic-pro/check_gates.py: the contract source-job count must equal the frozen suite total.",
+    "ci/logic-pro/p004-stage-receipt.py: the same frozen source floors and source-job total are rechecked while producing the source receipt.",
+    "docs/compat/logic-pro/gates.json: source floors are 174/115/224/110/49 and the source-job minimum is 672.",
+    "tests/compat/logic-pro/harness/run_fault_matrix.py: run_detector validates the deadline before launch, refuses an existing destination, runs the detector in a fresh private directory, and publishes only newly produced bytes.",
+    "tests/compat/logic-pro/harness/test_gate_validator.py: added real portable oracles for timing, predecessor semantics, frozen floors and contract totals, plus an end-to-end rehashed hang-deadline mutation.",
+    "tests/compat/logic-pro/harness/test_stage_receipt.py: the source fixture now derives its suite floor and count from the contract and the discoverable harness names.",
+    "tests/compat/logic-pro/harness/test_fault_matrix.py: added stale-report, invalid-deadline and no-report detector regressions."
+  ],
+  "validation": [
+    {
+      "command": "python -B -m unittest discover -s tests/compat/logic-pro/harness -p test_stage_receipt.py -v",
+      "discovered": 39,
+      "executed": 39,
+      "passed": 39,
+      "skipped": 0,
+      "failed": 0,
+      "exit_code": 0,
+      "note": "Windows host; no POSIX-only behavior is exercised by this suite."
+    },
+    {
+      "command": "python -B -m unittest discover -s tests/compat/logic-pro/harness -p test_gate_validator.py -v -k PureGateEvidenceTests",
+      "discovered": 3,
+      "executed": 3,
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "exit_code": 0
+    },
+    {
+      "command": "python -B -m unittest discover -s tests/compat/logic-pro/baseline -p test_baseline_gate.py -v",
+      "discovered": 71,
+      "executed": 71,
+      "passed": 71,
+      "skipped": 0,
+      "failed": 0,
+      "exit_code": 0
+    },
+    {
+      "command": "python -B -m unittest discover -s tests/compat/logic-pro/harness -p test_fault_matrix.py -v",
+      "discovered": 21,
+      "executed": 21,
+      "passed": 16,
+      "skipped": 0,
+      "failed": 5,
+      "exit_code": 1,
+      "note": "The five failures are Windows-only crash semantics: os.abort() is reported as positive status 3221226505, not a negative POSIX signal. The approved P004 runner is ubuntu-22.04."
+    },
+    {
+      "command": "python -B -m unittest discover -s tests/compat/logic-pro/evidence -p test_*.py -v",
+      "discovered": 49,
+      "executed": 49,
+      "passed": 47,
+      "skipped": 0,
+      "failed": 2,
+      "exit_code": 1,
+      "note": "Both errors are Windows symlink-privilege failures in pre-existing tests; the code under test was not modified."
+    },
+    {
+      "command": "real run_case control/hang plus validate_fault_timing mutation probe",
+      "note": "Control 357.250 ms and hang 1532.581 ms at a 1.5 s deadline produced no findings. timeout_seconds=10000000/elapsed_ms=0, timeout_seconds=10**1000/elapsed_ms=1, timeout_seconds=null/elapsed_ms=-1, elapsed_ms=50 and elapsed_ms=20000 were each rejected without raising OverflowError."
+    }
+  ],
+  "limitations": [
+    "No Linux runner is available on this host, so the POSIX fault matrix and the complete RealGateAdversarialTests fixture could not be executed locally.",
+    "No hosted GitHub Actions run, original artifact ZIP verification, fresh P001-P003 predecessor acceptance or independent P004 review exists for this snapshot.",
+    "P004 therefore remains NOT PASSED; this record is implementation evidence only."
+  ],
+  "provenance": "Repository code, synthetic unittest observations and Python 3.15 on Windows; no licensed Logic material was used."
+}

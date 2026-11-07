@@ -1,0 +1,59 @@
+name: P001 source baseline
+
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "p001-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  source-evidence:
+    name: Source recovery (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Fetch complete parent history without initializing dependency gitlinks
+        id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed 2026-10-31
+        with:
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+      - name: Obtain every original pinned source recursively from recorded upstreams
+        id: retrieve
+        timeout-minutes: 65
+        run: >-
+          python3 tools/compat/logic-pro/prepare_sources.py
+          --repo "$GITHUB_WORKSPACE"
+          --upstream-url https://github.com/darlinghq/darling.git
+          --output "$RUNNER_TEMP/p001-source-retrieval.json"
+          --jobs 8
+      - name: Verify inventory, recovery, source citations and deliberate failures
+        if: always() && steps.checkout.outcome == 'success'
+        run: >-
+          python3 tools/compat/logic-pro/run_baseline.py
+          --repo "$GITHUB_WORKSPACE"
+          --output-dir "$RUNNER_TEMP/p001-evidence"
+          --retrieval-report "$RUNNER_TEMP/p001-source-retrieval.json"
+          --export-small-evidence
+      - name: Preserve raw reports and the full tracked-file list even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, observed 2026-10-31
+        with:
+          name: p001-${{ matrix.os }}-${{ github.sha }}
+          path: ${{ runner.temp }}/p001-evidence/
+          if-no-files-found: error
+          retention-days: 90

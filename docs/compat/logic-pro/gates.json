@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "phase": "P004",
+  "repository": "boop-bip80/LINUX-LOGIC-PRO",
+  "predecessor_phases": [
+    "P001",
+    "P002",
+    "P003"
+  ],
+  "required_jobs": [
+    "source",
+    "toolchain",
+    "build-a",
+    "build-b",
+    "independent-runtime"
+  ],
+  "github_job_names": {
+    "source": "source",
+    "toolchain": "toolchain",
+    "build-a": "build-a",
+    "build-b": "build-b",
+    "independent-runtime": "independent-runtime"
+  },
+  "required_assertions": {
+    "source": [
+      "all-three-regressions"
+    ],
+    "toolchain": [
+      "frozen-lock-verified"
+    ],
+    "build-a": [
+      "installed-runtime-probes"
+    ],
+    "build-b": [
+      "installed-runtime-probes"
+    ],
+    "independent-runtime": [
+      "source-free-probes"
+    ]
+  },
+  "required_faults": [
+    "wrong-result",
+    "crash",
+    "hang",
+    "missing-callback",
+    "missing-executable",
+    "fake-success"
+  ],
+  "retention_days_min": 90,
+  "not_applicable_allowlist": [],
+  "description": "P004 synthetic source/build/installed-runtime qualification only. PASS requires full exact tested-source evidence, independent P001-P003 accepted predecessor runs from main pushes, and authenticated completed GitHub jobs from the exact main publication push in this repository. No Logic Pro or licensed fixture success inferred.",
+  "results": {
+    "PASS": "All required executed checks, authentic hosted jobs, artifact hashes, negative controls and independent predecessor acceptance passed.",
+    "FAIL": "A contradiction, incorrect behavior, forged evidence, nonzero exit or missing required assertion.",
+    "BLOCKED": "A required runner, source, artifact, independently reviewed predecessor or external verification is unavailable.",
+    "NATIVE_NOT_APPLICABLE": "Prohibited in P004 required gates; reserved only for separately approved later native feature applicability."
+  },
+  "minimum_source_suite_counts": {
+    "baseline": 174,
+    "submodules": 115,
+    "build": 224,
+    "harness": 110,
+    "evidence": 49
+  },
+  "minimum_job_counts": {
+    "source": 672,
+    "toolchain": 1,
+    "build-a": 20,
+    "build-b": 20,
+    "independent-runtime": 10
+  },
+  "required_assertion_expected": {
+    "source": {
+      "all-three-regressions": true
+    },
+    "toolchain": {
+      "frozen-lock-verified": true
+    },
+    "build-a": {
+      "installed-runtime-probes": 20
+    },
+    "build-b": {
+      "installed-runtime-probes": 20
+    },
+    "independent-runtime": {
+      "source-free-probes": 10
+    }
+  },
+  "predecessor_workflows": {
+    "P001": ".github/workflows/phase1-baseline.yml",
+    "P002": ".github/workflows/phase2-submodules.yml",
+    "P003": ".github/workflows/phase3-build.yml"
+  },
+  "predecessor_jobs": {
+    "P001": [
+      "Source recovery (ubuntu-22.04)",
+      "Source recovery (ubuntu-24.04)"
+    ],
+    "P002": [
+      "Independent clone a (ubuntu-22.04)",
+      "Independent clone b (ubuntu-24.04)"
+    ],
+    "P003": [
+      "Prior-phase regression and P003 verifier adversarial tests",
+      "Freeze Ubuntu 22.04 and Clang 14 toolchain",
+      "Clean build, install and runtime probes a",
+      "Clean build, install and runtime probes b",
+      "Independent runtime reproduction from the installed archive",
+      "Compare independent builds and all required evidence"
+    ]
+  },
+  "publication_proof_allowlist": [
+    "README.md",
+    "docs/compat/logic-pro/evidence/P004/*.json"
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "phase": "P001",
+  "observed_at": "2026-10-31",
+  "implementation_commit": "4707a919ef304945f7685390a68429242657eb54",
+  "workflow_name": "Darling CI",
+  "run_id": 41240503294,
+  "run_url": "https://github.com/boop-bip80/MAC-OS-EMULATION/actions/runs/41240503294",
+  "result": "failure",
+  "jobs": [
+    {
+      "id": 124653220783,
+      "name": "create-source-artifact",
+      "result": "failure",
+      "failed_steps": [
+        {
+          "name": "Checkout Darling",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "id": 124653220990,
+      "name": "build-deb",
+      "result": "failure",
+      "failed_steps": [
+        {
+          "name": "Checkout Darling",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "id": 124653221041,
+      "name": "build-dsc",
+      "result": "failure",
+      "failed_steps": [
+        {
+          "name": "Checkout Darling",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 2
+        }
+      ]
+    }
+  ],
+  "reviewed_log_job": 124653220783,
+  "raw_log": "inherited-ci-checkout.log",
+  "finding": "The unchanged inherited Darling packaging workflow failed during recursive checkout because committed relative submodule URLs resolve under boop-bip80 to nonexistent sibling repositories. No build ran; this is the documented P002 URL-repair entry point.",
+  "error_excerpts": [
+    "2026-10-31T20:47:09.8259744Z ##[error]fatal: repository 'https://github.com/boop-bip80/darling-AvailabilityVersions/' not found",
+    "2026-10-31T20:47:09.8270622Z Failed to clone 'src/external/AvailabilityVersions'. Retry scheduled",
+    "2026-10-31T20:47:09.9646219Z ##[error]fatal: repository 'https://github.com/boop-bip80/darling-BerkeleyDB.git/' not found",
+    "2026-10-31T20:47:09.9674766Z Failed to clone 'src/external/BerkeleyDB'. Retry scheduled",
+    "2026-10-31T20:47:10.1144639Z ##[error]fatal: repository 'https://github.com/boop-bip80/darling-DSTools.git/' not found",
+    "2026-10-31T20:47:10.1174826Z Failed to clone 'src/external/DSTools'. Retry scheduled",
+    "2026-10-31T20:47:10.2733354Z ##[error]fatal: repository 'https://github.com/boop-bip80/darling-DirectoryService.git/' not found",
+    "2026-10-31T20:47:10.2814742Z Failed to clone 'src/external/DirectoryService'. Retry scheduled",
+    "2026-10-31T20:47:10.4382149Z ##[error]fatal: repository 'https://github.com/boop-bip80/darling-Heimdal.git/' not found",
+    "2026-10-31T20:47:10.4411680Z Failed to clone 'src/external/Heimdal'. Retry scheduled",
+    "2026-10-31T20:47:10.5934834Z ##[error]fatal: repository 'https://github.com/boop-bip80/darling-IOKitTools.git/' not found",
+    "2026-10-31T20:47:10.5964965Z Failed to clone 'src/external/IOKitTools'. Retry scheduled"
+  ],
+  "p001_scope": "P001 explicit upstream acquisition succeeded at every original exact pin; normal recursive clone URL repair remains P002 NOT STARTED."
+}

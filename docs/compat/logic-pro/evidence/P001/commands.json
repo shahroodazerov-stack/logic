@@ -1,0 +1,120 @@
+[
+  {
+    "label": "revision",
+    "command": [
+      "git",
+      "--no-optional-locks",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "rev-parse",
+      "HEAD"
+    ],
+    "exit_code": 0,
+    "duration_seconds": 0.002,
+    "log": "revision.log",
+    "log_sha256": "66ca9463bae58985bf3585fa7fd5563278ab6e07d7727861ba34588ac293383c"
+  },
+  {
+    "label": "fixture-tests",
+    "command": [
+      "/usr/bin/python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/compat/logic-pro/baseline",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit_code": 0,
+    "duration_seconds": 6.421,
+    "log": "fixture-tests.log",
+    "log_sha256": "02d8b2875632aa3b6da8ad6f65aa6dc4b4ea77c2695df97f677c83872552c7a9"
+  },
+  {
+    "label": "inventory",
+    "command": [
+      "/usr/bin/python3",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION/tools/compat/logic-pro/inventory.py",
+      "--repo",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION",
+      "--ref",
+      "HEAD",
+      "--remote-url",
+      "https://github.com/boop-bip80/MAC-OS-EMULATION.git",
+      "--output",
+      "/home/runner/work/_temp/p001-evidence/inventory.json",
+      "--tracked-output",
+      "/home/runner/work/_temp/p001-evidence/tracked-files.json",
+      "--require-clean",
+      "--require-recursive"
+    ],
+    "exit_code": 0,
+    "duration_seconds": 19.628,
+    "log": "inventory.log",
+    "log_sha256": "9377b44bc343c289289ad88ca86cb5f774dccac7ad7e53b342f819706e1b4f9d"
+  },
+  {
+    "label": "recovery",
+    "command": [
+      "/usr/bin/python3",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION/tools/compat/logic-pro/recover_baseline.py",
+      "--repo",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION",
+      "--manifest",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION/docs/compat/logic-pro/baseline.json",
+      "--output",
+      "/home/runner/work/_temp/p001-evidence/recovery.json"
+    ],
+    "exit_code": 0,
+    "duration_seconds": 21.216,
+    "log": "recovery.log",
+    "log_sha256": "4c8de7445d23361fb1162ee295e4c8169b5af3fdba830154cc30dd421104ef0f"
+  },
+  {
+    "label": "classifications",
+    "command": [
+      "/usr/bin/python3",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION/tools/compat/logic-pro/verify_classifications.py",
+      "--repo",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION",
+      "--manifest",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION/tools/compat/logic-pro/classifications.json",
+      "--current-ref",
+      "HEAD",
+      "--output",
+      "/home/runner/work/_temp/p001-evidence/classifications.json",
+      "--require-phase-coverage"
+    ],
+    "exit_code": 0,
+    "duration_seconds": 0.514,
+    "log": "classifications.log",
+    "log_sha256": "6087fa4239b4df9685950b7cb9ce32c7821986dd51d8556349dd4cc216f9cfd8"
+  },
+  {
+    "label": "final-source-verification",
+    "command": [
+      "/usr/bin/python3",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION/tools/compat/logic-pro/inventory.py",
+      "--repo",
+      "/home/runner/work/MAC-OS-EMULATION/MAC-OS-EMULATION",
+      "--ref",
+      "HEAD",
+      "--remote-url",
+      "https://github.com/boop-bip80/MAC-OS-EMULATION.git",
+      "--output",
+      "/home/runner/work/_temp/p001-evidence/final-inventory.json",
+      "--tracked-output",
+      "/home/runner/work/_temp/p001-evidence/final-tracked-files.json",
+      "--require-clean",
+      "--require-recursive"
+    ],
+    "exit_code": 0,
+    "duration_seconds": 19.515,
+    "log": "final-source-verification.log",
+    "log_sha256": "9377b44bc343c289289ad88ca86cb5f774dccac7ad7e53b342f819706e1b4f9d"
+  }
+]
