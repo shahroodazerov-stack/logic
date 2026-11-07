@@ -1,0 +1,54 @@
+name: P004 exact-source predecessor review
+
+# Executable review path. It reads the three real P001/P002/P003 push-to-main
+# runs at this exact commit and emits hash-bound review records. A later
+# docs-only publication B carries them; neither this workflow nor its artifact
+# is a substitute for a human review or a Logic Pro claim.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/compat/logic-pro/p004_generate_predecessors.py'
+      - '.github/workflows/p004-predecessor-review.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: p004-review-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate exact-source predecessor reviews
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout the exact review source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Review the exact hosted runs at this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/compat/logic-pro/p004_generate_predecessors.py \
+            --repository "${{ github.repository }}" \
+            --commit "${{ github.sha }}" \
+            --contract docs/compat/logic-pro/gates.json \
+            --output "$RUNNER_TEMP/p004-review" \
+            --reviewer "github-actions[bot]" \
+            --wait-seconds 3600 \
+            --poll-seconds 60
+      - name: Preserve review records and their provenance
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p004-review-records-${{ github.sha }}
+          path: ${{ runner.temp }}/p004-review/
+          if-no-files-found: error
+          retention-days: 90

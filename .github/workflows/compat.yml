@@ -607,11 +607,39 @@ jobs:
             echo "P004 BLOCKED/FAIL: no phase acceptance on incomplete predecessor, artifact, or hosted-run evidence" >&2
             exit 1
           fi
+      - name: Emit this run's per-criterion report
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/p004-gate"
+          python3 -B ci/logic-pro/p004-gate-report.py \
+            --validation "$RUNNER_TEMP/p004-gate/p004-validation.json" \
+            --manifest "$RUNNER_TEMP/p004-gate/manifest.json" \
+            --inventory "$RUNNER_TEMP/p004-gate/inventory.json" \
+            --contract docs/compat/logic-pro/gates.json \
+            --output-json "$RUNNER_TEMP/p004-gate/p004-report.json" \
+            --output-markdown "$RUNNER_TEMP/p004-gate/p004-report.md" \
+            --repository "${{ github.repository }}" \
+            --commit "$P004_SOURCE_SHA" \
+            --publication "$P004_PUBLICATION_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --job "${{ github.job }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Preserve gate outcomes and raw evidence index, including failures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: p004-gate-${{ env.P004_SOURCE_SHA }}
           path: ${{ runner.temp }}/p004-gate/
+          if-no-files-found: error
+
+      - name: Preserve the readable per-criterion report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p004-gate-report-${{ env.P004_SOURCE_SHA }}
+          path: |
+            ${{ runner.temp }}/p004-gate/p004-report.json
+            ${{ runner.temp }}/p004-gate/p004-report.md
           if-no-files-found: error
           retention-days: 90
