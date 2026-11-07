@@ -10,8 +10,8 @@ predecessor `boop-bip80/LINUX-LOGIC-PRO`, so every hosted build failed closed at
 ## What changed
 
 - `docs/compat/logic-pro/submodules.lock.json`
-  - `root_origin` now names the repository under test:
-    `https://github.com/shahroodazerov-stack/logic.git`
+  - `root_origin` now names the repository under test in the exact form
+    Actions checks out: `https://github.com/shahroodazerov-stack/logic`
   - `upstream_root_origin` preserves the canonical predecessor:
     `https://github.com/boop-bip80/LINUX-LOGIC-PRO.git`
 - `tools/compat/logic-pro/make_submodule_lock.py` derives the current root

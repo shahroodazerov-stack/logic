@@ -52,8 +52,9 @@ def generate(root: Path, evidence: dict | None = None) -> dict:
     if current:
         # A repository migration must lock the origin Actions actually checks
         # out. The canonical predecessor is recorded separately below.
-        root_origin = safe_url(inventory.git(root, "remote", "get-url", "origin").decode().strip(),
-                               allow_local=False)
+        root_origin = canonical_url(safe_url(
+            inventory.git(root, "remote", "get-url", "origin").decode().strip(),
+            allow_local=False))
     else:
         root_origin = "https://github.com/boop-bip80/MAC-OS-EMULATION.git"
     resolved_by_path = {".": root_origin}
