@@ -338,6 +338,7 @@ OSStatus OpaqueAudioConverter::openEncoder()
 		case AV_CODEC_ID_FLAC: m_encoder->sample_fmt = wide ? AV_SAMPLE_FMT_S32 : AV_SAMPLE_FMT_S16; break;
 		case AV_CODEC_ID_ADPCM_IMA_QT: m_encoder->sample_fmt = AV_SAMPLE_FMT_S16P; break;
 		case AV_CODEC_ID_AMR_NB: case AV_CODEC_ID_GSM_MS: case AV_CODEC_ID_MP2: m_encoder->sample_fmt = AV_SAMPLE_FMT_S16; break;
+		case AV_CODEC_ID_OPUS: m_encoder->sample_fmt = AV_SAMPLE_FMT_FLT; break;
 		default: m_encoder->sample_fmt = AV_SAMPLE_FMT_FLTP; break;
 	}
 	if (lossless && wide)
@@ -345,8 +346,14 @@ OSStatus OpaqueAudioConverter::openEncoder()
 	m_encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 	if (m_bitRate)
 		m_encoder->bit_rate = m_bitRate;
+	else if (codec->id == AV_CODEC_ID_GSM_MS)
+		m_encoder->bit_rate = 13000;
 	else if (!lossless)
 		m_encoder->bit_rate = 64000 * m_out.mChannelsPerFrame;
+	// The default search leaves clicks of a third of full scale in steady tones; the
+	// tolerance in extaudiofile.c holds for this one.
+	if (codec->id == AV_CODEC_ID_AAC)
+		av_opt_set(m_encoder->priv_data, "aac_coder", "fast", 0);
 	if (avcodec_open2(m_encoder, codec, nullptr) < 0)
 	{
 		avcodec_free_context(&m_encoder);
@@ -528,7 +535,8 @@ OSStatus OpaqueAudioConverter::takeEncoded()
 			av_packet_unref(m_packet);
 			continue;
 		}
-		const UInt32 frames = m_packet->duration > 0 ? m_packet->duration : m_out.mFramesPerPacket;
+		// The last packet's duration can be shorter, but it decodes to a whole one.
+		const UInt32 frames = m_out.mFramesPerPacket ? m_out.mFramesPerPacket : m_packet->duration;
 		m_packets.push_back({ { m_packet->data, m_packet->data + m_packet->size }, frames });
 		m_encodedOut += frames;
 		av_packet_unref(m_packet);
@@ -935,6 +943,7 @@ OSStatus AudioConverterNew(const AudioStreamBasicDescription* source, const Audi
 	if (!source || !destination || !out)
 		return kAudio_ParamError;
 	*out = nullptr;
+	av_log_set_level(AV_LOG_QUIET);		// failures are status codes; the client's stderr is its own
 	auto c = std::make_unique<OpaqueAudioConverter>(*source, *destination);
 	const OSStatus status = c->open();
 	if (!status)

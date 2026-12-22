@@ -130,7 +130,7 @@ bool File::readAll(SInt64 at, size_t n, void* to) const
 
 bool File::readBytes(SInt64 at, SInt64 n, std::vector<uint8_t>* to) const
 {
-	if (n < 0 || n > SInt64(1) << 30)
+	if (n < 0 || n > kLargestTail)
 		return false;
 	to->resize(n);
 	if (readAll(at, n, to->data()))

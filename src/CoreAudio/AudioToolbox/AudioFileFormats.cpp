@@ -28,7 +28,6 @@
 // MPEG-1/2 audio (11172-3) and FLAC (RFC 9639).
 
 enum { kPage = 4096 };
-static const SInt64 kLargestTail = 256 << 20;
 static const UInt32 Packed = kAudioFormatFlagIsPacked, Signed = kAudioFormatFlagIsSignedInteger, Floating = kAudioFormatFlagIsFloat,
 	BigEndian = kAudioFormatFlagIsBigEndian;
 
@@ -232,26 +231,29 @@ OSStatus File::open(AudioFileTypeID hint)
 	{
 		if (!typeInfo(type)->writable || variable)
 			return kAudioFilePermissionsError;	// only fixed-size packets can be edited in place
-		moveTailToMemory();
+		return moveTailToMemory();
 	}
 	return noErr;
 }
 
 // What follows the sound data moves when the data grows, so hold it in memory.
-void File::moveTailToMemory()
+OSStatus File::moveTailToMemory()
 {
 	const SInt64 end = dataOffset + dataSize;
 	for (auto it = chunks.begin(); it != chunks.end(); )
 	{
-		std::vector<uint8_t> bytes;
-		if (it->offset >= end && readBytes(it->offset, it->size, &bytes))
+		if (it->offset < end)
 		{
-			extras.push_back({ it->id, std::move(bytes) });
-			it = chunks.erase(it);
-		}
-		else
 			++it;
+			continue;
+		}
+		std::vector<uint8_t> bytes;
+		if (!readBytes(it->offset, it->size, &bytes))
+			return kAudioFileNotOptimizedError;
+		extras.push_back({ it->id, std::move(bytes) });
+		it = chunks.erase(it);
 	}
+	return noErr;
 }
 
 static std::string text(const uint8_t* p, size_t n)
@@ -441,12 +443,11 @@ OSStatus File::parseAIFF()
 				return kAudioFileInvalidFileError;
 			switch (kind)
 			{
-				case 'NONE': case 'twos': case 'in24': case 'in32':
+				case 'NONE': case 'twos': case 'in24': case 'in32': case 'sowt':
 					if (!bits || bits > 32)
 						return kAudioFileUnsupportedDataFormatError;
-					format = linear(rate, BigEndian | Signed, channels, bits);
+					format = linear(rate, (kind == 'sowt' ? 0 : BigEndian) | Signed, channels, bits);
 					break;
-				case 'sowt': format = linear(rate, Signed, channels, bits); break;
 				case 'fl32': case 'FL32': format = linear(rate, BigEndian | Floating, channels, 32); break;
 				case 'fl64': case 'FL64': format = linear(rate, BigEndian | Floating, channels, 64); break;
 				case 'ulaw': case 'ULAW': format = law(kAudioFormatULaw, rate, channels); break;
@@ -1123,6 +1124,11 @@ OSStatus File::parseMPEG4()
 			sampleSize = u(stsz[0] + 4, 4);
 			sampleCount = u(stsz[0] + 8, 4);
 			if (!sampleSize && uint64_t(sampleCount) * 4 > stsz[1] - stsz[0] - 12)
+			{
+				status = kAudioFileInvalidFileError;
+				return;
+			}
+			if (uint64_t(sampleSize) * sampleCount > uint64_t(end))
 			{
 				status = kAudioFileInvalidFileError;
 				return;

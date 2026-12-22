@@ -36,6 +36,9 @@ struct Bytes : std::vector<uint8_t>
 inline uint64_t big(const uint8_t* p, int n) { uint64_t v = 0; for (int i = 0; i < n; i++) v = v << 8 | p[i]; return v; }
 inline uint64_t little(const uint8_t* p, int n) { uint64_t v = 0; for (int i = n; i--; ) v = v << 8 | p[i]; return v; }
 
+// No header or metadata chunk is read whole beyond this size.
+static const SInt64 kLargestTail = 256 << 20;
+
 struct FilePacket
 {
 	SInt64 offset;		// from the start of the file
@@ -95,6 +98,7 @@ struct OpaqueAudioFileID
 	OSStatus open(AudioFileTypeID hint);				// recognizes and parses what is there
 	OSStatus create(AudioFileTypeID type, const AudioStreamBasicDescription& f, bool align);
 	OSStatus updateSizes();								// make the header describe the data so far
+	SInt64 parseID3();									// fills `info`; returns where the audio starts
 	OSStatus finish();									// and write everything that follows the data
 
 	SInt64 packetCount() const;
@@ -111,12 +115,11 @@ private:
 	OSStatus parseADTS(SInt64 at);
 	OSStatus parseMPEG(SInt64 at);
 	OSStatus parseFLAC();
-	SInt64 parseID3();
 	OSStatus finishMPEG4();
 	Bytes waveFormat() const;
 	Bytes cafPacketTable() const;
 	void addPacket(SInt64 offset, UInt32 size, UInt32 frames);
-	void moveTailToMemory();
+	OSStatus moveTailToMemory();
 	void setLayoutBitmap(UInt32 mask);
 	UInt32 layoutBitmap() const;
 };
