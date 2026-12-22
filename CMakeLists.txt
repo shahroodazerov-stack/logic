@@ -67,6 +67,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "The version of macOS we're si
 
 project(darling)
 
+# Local changes to submodules (see the script); a no-op once applied.
+execute_process(COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/submodule-patches.sh apply RESULT_VARIABLE patched)
+if (patched)
+	message(FATAL_ERROR "Could not apply patches/submodules")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/patches/submodules)
+
 enable_language(ASM)
 
 # CMake's default ASM rule appends to an existing archive (unlike C/C++), which fails once ranlib has made it fat.
