@@ -1,0 +1,4825 @@
+diff --git a/CFCalendar.c b/CFCalendar.c
+index d9b3440..80091cb 100644
+--- a/CFCalendar.c
++++ b/CFCalendar.c
+@@ -42,12 +42,19 @@ struct __CFCalendar {
+     CFStringRef _localeID;
+     CFTimeZoneRef _tz;
+     UCalendar *_cal;
++    // Settings of the client; 0 where the locale decides
++    CFIndex _firstWeekday;
++    CFIndex _minimumDays;
++    CFDateRef _gregorianStart;
+ };
+ 
+ static Boolean __CFCalendarEqual(CFTypeRef cf1, CFTypeRef cf2) {
+     CFCalendarRef calendar1 = (CFCalendarRef)cf1;
+     CFCalendarRef calendar2 = (CFCalendarRef)cf2;
+-    return CFEqual(calendar1->_identifier, calendar2->_identifier);
++    if (!CFEqual(calendar1->_identifier, calendar2->_identifier) || !CFEqual(calendar1->_localeID, calendar2->_localeID) || !CFEqual(calendar1->_tz, calendar2->_tz)) return false;
++    if (CFCalendarGetFirstWeekday(calendar1) != CFCalendarGetFirstWeekday(calendar2) || CFCalendarGetMinimumDaysInFirstWeek(calendar1) != CFCalendarGetMinimumDaysInFirstWeek(calendar2)) return false;
++    CFDateRef start1 = calendar1->_gregorianStart, start2 = calendar2->_gregorianStart;
++    return start1 == start2 || (start1 && start2 && CFEqual(start1, start2));
+ }
+ 
+ static CFHashCode __CFCalendarHash(CFTypeRef cf) {
+@@ -67,6 +74,7 @@ static void __CFCalendarDeallocate(CFTypeRef cf) {
+     if (calendar->_localeID) CFRelease(calendar->_localeID);
+     CFRelease(calendar->_tz);
+     if (calendar->_cal) ucal_close(calendar->_cal);
++    if (calendar->_gregorianStart) CFRelease(calendar->_gregorianStart);
+ }
+ 
+ static CFTypeID __kCFCalendarTypeID = _kCFRuntimeNotATypeID;
+@@ -123,6 +131,17 @@ CF_PRIVATE UCalendar *__CFCalendarCreateUCalendar(CFStringRef calendarID, CFStri
+ 
+ static void __CFCalendarSetupCal(CFCalendarRef calendar) {
+     calendar->_cal = __CFCalendarCreateUCalendar(calendar->_identifier, calendar->_localeID, calendar->_tz);
++    if (!calendar->_cal) return;
++    // The weeks of ISO 8601 do not depend on the locale.
++    Boolean iso = CFEqual(calendar->_identifier, kCFISO8601Calendar);
++    CFIndex first = calendar->_firstWeekday ? calendar->_firstWeekday : iso ? UCAL_MONDAY : 0;
++    CFIndex days = calendar->_minimumDays ? calendar->_minimumDays : iso ? 4 : 0;
++    if (first) ucal_setAttribute(calendar->_cal, UCAL_FIRST_DAY_OF_WEEK, first);
++    if (days) ucal_setAttribute(calendar->_cal, UCAL_MINIMAL_DAYS_IN_FIRST_WEEK, days);
++    if (calendar->_gregorianStart) {
++	UErrorCode status = U_ZERO_ERROR;
++	ucal_setGregorianChange(calendar->_cal, (CFDateGetAbsoluteTime(calendar->_gregorianStart) + kCFAbsoluteTimeIntervalSince1970) * 1000.0, &status);
++    }
+ }
+ 
+ static void __CFCalendarZapCal(CFCalendarRef calendar) {
+@@ -146,18 +165,16 @@ CFCalendarRef CFCalendarCreateWithIdentifier(CFAllocatorRef allocator, CFStringR
+     if (allocator == NULL) allocator = __CFGetDefaultAllocator();
+     __CFGenericValidateType(allocator, CFAllocatorGetTypeID());
+     __CFGenericValidateType(identifier, CFStringGetTypeID());
+-    // return NULL until Chinese calendar is available
+-    if (identifier != kCFGregorianCalendar && identifier != kCFBuddhistCalendar && identifier != kCFJapaneseCalendar && identifier != kCFIslamicCalendar && identifier != kCFIslamicCivilCalendar && identifier != kCFHebrewCalendar) {
+-//    if (identifier != kCFGregorianCalendar && identifier != kCFBuddhistCalendar && identifier != kCFJapaneseCalendar && identifier != kCFIslamicCalendar && identifier != kCFIslamicCivilCalendar && identifier != kCFHebrewCalendar && identifier != kCFChineseCalendar) {
+-	if (CFEqual(kCFGregorianCalendar, identifier)) identifier = kCFGregorianCalendar;
+-	else if (CFEqual(kCFBuddhistCalendar, identifier)) identifier = kCFBuddhistCalendar;
+-	else if (CFEqual(kCFJapaneseCalendar, identifier)) identifier = kCFJapaneseCalendar;
+-	else if (CFEqual(kCFIslamicCalendar, identifier)) identifier = kCFIslamicCalendar;
+-	else if (CFEqual(kCFIslamicCivilCalendar, identifier)) identifier = kCFIslamicCivilCalendar;
+-	else if (CFEqual(kCFHebrewCalendar, identifier)) identifier = kCFHebrewCalendar;
+-//	else if (CFEqual(kCFChineseCalendar, identifier)) identifier = kCFChineseCalendar;
+-	else return NULL;
+-    }
++    const CFStringRef known[] = {
++	kCFGregorianCalendar, kCFBuddhistCalendar, kCFChineseCalendar, kCFHebrewCalendar, kCFISO8601Calendar, kCFIndianCalendar, kCFIslamicCalendar,
++	kCFIslamicCivilCalendar, kCFIslamicTabularCalendar, kCFIslamicUmmAlQuraCalendar, kCFJapaneseCalendar, kCFPersianCalendar, kCFRepublicOfChinaCalendar,
++	CFSTR("coptic"), CFSTR("ethiopic"), CFSTR("ethiopic-amete-alem"),
++    };
++    CFStringRef found = NULL;
++    for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++)
++	if (CFEqual(known[i], identifier)) found = known[i];
++    if (!found) return NULL;
++    identifier = found;
+     struct __CFCalendar *calendar = NULL;
+     uint32_t size = sizeof(struct __CFCalendar) - sizeof(CFRuntimeBase);
+     calendar = (struct __CFCalendar *)_CFRuntimeCreateInstance(allocator, CFCalendarGetTypeID(), size, NULL);
+@@ -166,12 +183,25 @@ CFCalendarRef CFCalendarCreateWithIdentifier(CFAllocatorRef allocator, CFStringR
+     }
+     calendar->_identifier = (CFStringRef)CFRetain(identifier);
+     calendar->_locale = NULL;
+-    calendar->_localeID = CFLocaleGetIdentifier(CFLocaleGetSystem());
++    calendar->_localeID = (CFStringRef)CFRetain(CFLocaleGetIdentifier(CFLocaleGetSystem()));
+     calendar->_tz = CFTimeZoneCopyDefault();
+     calendar->_cal = NULL;
+     return (CFCalendarRef)calendar;
+ }
+ 
++CFCalendarRef _CFCalendarCreateCopy(CFAllocatorRef allocator, CFCalendarRef calendar) {
++    struct __CFCalendar *copy = (struct __CFCalendar *)CFCalendarCreateWithIdentifier(allocator, calendar->_identifier);
++    if (!copy) return NULL;
++    CFRelease(copy->_localeID);
++    copy->_localeID = (CFStringRef)CFRetain(calendar->_localeID);
++    CFRelease(copy->_tz);
++    copy->_tz = (CFTimeZoneRef)CFRetain(calendar->_tz);
++    copy->_firstWeekday = calendar->_firstWeekday;
++    copy->_minimumDays = calendar->_minimumDays;
++    copy->_gregorianStart = calendar->_gregorianStart ? (CFDateRef)CFRetain(calendar->_gregorianStart) : NULL;
++    return (CFCalendarRef)copy;
++}
++
+ CFStringRef CFCalendarGetIdentifier(CFCalendarRef calendar) {
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), CFStringRef, calendar, calendarIdentifier);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
+@@ -229,6 +259,7 @@ void CFCalendarSetFirstWeekday(CFCalendarRef calendar, CFIndex wkdy) {
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
+     if (!calendar->_cal) __CFCalendarSetupCal(calendar);
+     if (calendar->_cal) {
++	calendar->_firstWeekday = wkdy;
+ 	ucal_setAttribute(calendar->_cal, UCAL_FIRST_DAY_OF_WEEK, wkdy);
+     }
+ }
+@@ -244,6 +275,7 @@ void CFCalendarSetMinimumDaysInFirstWeek(CFCalendarRef calendar, CFIndex mwd) {
+     CF_OBJC_FUNCDISPATCHV(CFCalendarGetTypeID(), void, calendar, setMinimumDaysInFirstWeek:mwd);
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
+     if (!calendar->_cal) __CFCalendarSetupCal(calendar);
++    calendar->_minimumDays = mwd;
+     if (calendar->_cal) ucal_setAttribute(calendar->_cal, UCAL_MINIMAL_DAYS_IN_FIRST_WEEK, mwd);
+ }
+ 
+@@ -265,6 +297,9 @@ void CFCalendarSetGregorianStartDate(CFCalendarRef calendar, CFDateRef date) {
+     __CFGenericValidateType(calendar, CFCalendarGetTypeID());
+     if (date) __CFGenericValidateType(date, CFDateGetTypeID());
+     if (!calendar->_cal) __CFCalendarSetupCal(calendar);
++    if (date) CFRetain(date);
++    if (calendar->_gregorianStart) CFRelease(calendar->_gregorianStart);
++    calendar->_gregorianStart = date;
+     if (!calendar->_cal) return;
+     if (!date) {
+ 	UErrorCode status = U_ZERO_ERROR;
+@@ -419,6 +454,14 @@ static void __CFCalendarSetToFirstInstant(CFCalendarRef calendar, CFCalendarUnit
+ 	ucal_set(calendar->_cal, UCAL_SECOND, ucal_getLimit(calendar->_cal, UCAL_SECOND, UCAL_ACTUAL_MINIMUM, &status));
+     case kCFCalendarUnitSecond:
+ 	ucal_set(calendar->_cal, UCAL_MILLISECOND, 0);
++	break;
++    case kCFCalendarUnitQuarter:
++	{
++	int32_t month = ucal_get(calendar->_cal, UCAL_MONTH, &status);
++	ucal_set(calendar->_cal, UCAL_DAY_OF_MONTH, 1);
++	ucal_set(calendar->_cal, UCAL_MONTH, month - month % 3);
++	goto day;
++	}
+     }
+     if (INT_MIN != target_era && ucal_get(calendar->_cal, UCAL_ERA, &status) < target_era) {
+ 	// In the Japanese calendar, and possibly others, eras don't necessarily
+@@ -735,7 +778,14 @@ Boolean _CFCalendarComposeAbsoluteTimeV(CFCalendarRef calendar, /* out */ CFAbso
+ 	ucal_set(calendar->_cal, UCAL_MINUTE, 0);
+ 	ucal_set(calendar->_cal, UCAL_SECOND, 0);
+ 	const char *desc = componentDesc;
+-	Boolean doWOY = false;
++	Boolean doWOY = strchr(desc, 'Y') != NULL && strchr(desc, 'w') != NULL;
++	// ICU takes the fields set last; a day of the month would hide the week.
++	if (strpbrk(desc, "wWFE") && !strchr(desc, 'd')) {
++	    ucal_clearField(calendar->_cal, UCAL_DAY_OF_MONTH);
++	    if (strchr(desc, 'w')) ucal_clearField(calendar->_cal, UCAL_MONTH);
++	    if (!strchr(desc, 'E')) ucal_set(calendar->_cal, UCAL_DAY_OF_WEEK, ucal_getAttribute(calendar->_cal, UCAL_FIRST_DAY_OF_WEEK));
++	    if (!strpbrk(desc, "wWF")) ucal_set(calendar->_cal, UCAL_DAY_OF_WEEK_IN_MONTH, 1);
++	}
+ 	char ch = *desc;
+ 	while (ch) {
+ 	    UCalendarDateFields field = __CFCalendarGetICUFieldCodeFromChar(ch);
+@@ -937,7 +987,8 @@ Boolean CFCalendarGetTimeRangeOfUnit(CFCalendarRef calendar, CFCalendarUnit unit
+         UErrorCode status = U_ZERO_ERROR;
+         UDate start = ucal_getMillis(calendar->_cal, &status);
+ 	UCalendarDateFields field = __CFCalendarGetICUFieldCode(unit);
+-	ucal_add(calendar->_cal, field, 1, &status);
++	if (kCFCalendarUnitQuarter == unit) ucal_add(calendar->_cal, UCAL_MONTH, 3, &status);
++	else ucal_add(calendar->_cal, field, 1, &status);
+         UDate end = ucal_getMillis(calendar->_cal, &status);
+ 	if (end == start && kCFCalendarUnitEra == unit) {
+             // ICU refuses to do the addition, probably because we are
+diff --git a/CFCalendarConstants.c b/CFCalendarConstants.c
+index 124bb9a..3566e62 100644
+--- a/CFCalendarConstants.c
++++ b/CFCalendarConstants.c
+@@ -7,17 +7,19 @@
+ 
+ #include <CoreFoundation/CFString.h>
+ 
+-CFStringRef const kCFBuddhistCalendar = CFSTR("kCFBuddhistCalendar");
+-CFStringRef const kCFChineseCalendar = CFSTR("kCFChineseCalendar");
+-CFStringRef const kCFGregorianCalendar = CFSTR("kCFGregorianCalendar");
+-CFStringRef const kCFHebrewCalendar = CFSTR("kCFHebrewCalendar");
+-CFStringRef const kCFISO8601Calendar = CFSTR("kCFISO8601Calendar");
+-CFStringRef const kCFIndianCalendar = CFSTR("kCFIndianCalendar");
+-CFStringRef const kCFIslamicCalendar = CFSTR("kCFIslamicCalendar");
+-CFStringRef const kCFIslamicCivilCalendar = CFSTR("kCFIslamicCivilCalendar");
+-CFStringRef const kCFJapaneseCalendar = CFSTR("kCFJapaneseCalendar");
+-CFStringRef const kCFPersianCalendar = CFSTR("kCFPersianCalendar");
+-CFStringRef const kCFRepublicOfChinaCalendar = CFSTR("kCFRepublicOfChinaCalendar");
++CFStringRef const kCFBuddhistCalendar = CFSTR("buddhist");
++CFStringRef const kCFChineseCalendar = CFSTR("chinese");
++CFStringRef const kCFGregorianCalendar = CFSTR("gregorian");
++CFStringRef const kCFHebrewCalendar = CFSTR("hebrew");
++CFStringRef const kCFISO8601Calendar = CFSTR("iso8601");
++CFStringRef const kCFIndianCalendar = CFSTR("indian");
++CFStringRef const kCFIslamicCalendar = CFSTR("islamic");
++CFStringRef const kCFIslamicCivilCalendar = CFSTR("islamic-civil");
++CFStringRef const kCFIslamicTabularCalendar = CFSTR("islamic-tbla");
++CFStringRef const kCFIslamicUmmAlQuraCalendar = CFSTR("islamic-umalqura");
++CFStringRef const kCFJapaneseCalendar = CFSTR("japanese");
++CFStringRef const kCFPersianCalendar = CFSTR("persian");
++CFStringRef const kCFRepublicOfChinaCalendar = CFSTR("roc");
+ CFStringRef const kCFLocaleCalendarIdentifier = CFSTR("kCFLocaleCalendarIdentifier");
+ CFStringRef const kCFLocaleCalendar = CFSTR("kCFLocaleCalendar");
+ CFStringRef const kCFLocaleCollationIdentifier = CFSTR("kCFLocaleCollationIdentifier");
+diff --git a/CFDateFormatter.c b/CFDateFormatter.c
+index 0021d49..37ec54d 100644
+--- a/CFDateFormatter.c
++++ b/CFDateFormatter.c
+@@ -1999,3 +1999,47 @@ CFTypeRef CFDateFormatterCopyProperty(CFDateFormatterRef formatter, CFStringRef
+ }
+ 
+ 
++
++/* The patterns follow the comments at the options in CFDateFormatter.h. */
++CFDateFormatterRef CFDateFormatterCreateISO8601Formatter(CFAllocatorRef allocator, CFISO8601DateFormatOptions options) {
++    CFLocaleRef locale = CFLocaleCreate(kCFAllocatorSystemDefault, CFSTR("en_US_POSIX"));
++    CFDateFormatterRef formatter = CFDateFormatterCreate(allocator, locale, kCFDateFormatterNoStyle, kCFDateFormatterNoStyle);
++    CFRelease(locale);
++    if (!formatter) return NULL;
++
++    CFMutableStringRef format = CFStringCreateMutable(kCFAllocatorSystemDefault, 0);
++    const Boolean week = (options & kCFISO8601DateFormatWithWeekOfYear) != 0;
++    const CFStringRef dash = (options & kCFISO8601DateFormatWithDashSeparatorInDate) ? CFSTR("-") : CFSTR("");
++    const CFStringRef colon = (options & kCFISO8601DateFormatWithColonSeparatorInTime) ? CFSTR(":") : CFSTR("");
++    const CFStringRef parts[4] = {
++        (options & kCFISO8601DateFormatWithYear) ? (week ? CFSTR("YYYY") : CFSTR("yyyy")) : NULL,
++        (options & kCFISO8601DateFormatWithMonth) ? CFSTR("MM") : NULL,
++        week ? CFSTR("'W'ww") : NULL,
++        (options & kCFISO8601DateFormatWithDay) ? (week ? CFSTR("ee") : (options & kCFISO8601DateFormatWithMonth) ? CFSTR("dd") : CFSTR("DDD")) : NULL,
++    };
++    for (int i = 0; i < 4; i++) {
++        if (!parts[i]) continue;
++        if (CFStringGetLength(format)) CFStringAppend(format, dash);
++        CFStringAppend(format, parts[i]);
++    }
++    if (options & kCFISO8601DateFormatWithTime) {
++        if (CFStringGetLength(format)) CFStringAppend(format, (options & kCFISO8601DateFormatWithSpaceBetweenDateAndTime) ? CFSTR(" ") : CFSTR("'T'"));
++        CFStringAppendFormat(format, NULL, CFSTR("HH%@mm%@ss%@"), colon, colon, (options & kCFISO8601DateFormatWithFractionalSeconds) ? CFSTR(".SSS") : CFSTR(""));
++    }
++    if (options & kCFISO8601DateFormatWithTimeZone)
++        CFStringAppend(format, (options & kCFISO8601DateFormatWithColonSeparatorInTimeZone) ? CFSTR("XXX") : CFSTR("XX"));
++
++    // Weeks as the standard counts them: from Monday, the first has four days
++    CFCalendarRef calendar = CFCalendarCreateWithIdentifier(kCFAllocatorSystemDefault, kCFGregorianCalendar);
++    CFCalendarSetFirstWeekday(calendar, 2);
++    CFCalendarSetMinimumDaysInFirstWeek(calendar, 4);
++    CFDateFormatterSetProperty(formatter, kCFDateFormatterCalendar, calendar);
++    CFRelease(calendar);
++    CFTimeZoneRef zone = CFTimeZoneCreateWithTimeIntervalFromGMT(kCFAllocatorSystemDefault, 0);
++    CFDateFormatterSetProperty(formatter, kCFDateFormatterTimeZone, zone);
++    CFRelease(zone);
++    CFDateFormatterSetProperty(formatter, kCFDateFormatterIsLenient, kCFBooleanFalse);
++    CFDateFormatterSetFormat(formatter, format);
++    CFRelease(format);
++    return formatter;
++}
+diff --git a/CFLocaleKeys.c b/CFLocaleKeys.c
+index c3717f6..e41caa7 100644
+--- a/CFLocaleKeys.c
++++ b/CFLocaleKeys.c
+@@ -134,7 +134,7 @@ CONST_STRING_DECL(kCFCalendarIdentifierChinese, "chinese");
+ CONST_STRING_DECL(kCFCalendarIdentifierRepublicOfChina, "roc");
+ CONST_STRING_DECL(kCFCalendarIdentifierPersian, "persian");
+ CONST_STRING_DECL(kCFCalendarIdentifierIndian, "indian");
+-CONST_STRING_DECL(kCFCalendarIdentifierISO8601, "");
++CONST_STRING_DECL(kCFCalendarIdentifierISO8601, "iso8601");
+ CONST_STRING_DECL(kCFCalendarIdentifierCoptic, "coptic");
+ CONST_STRING_DECL(kCFCalendarIdentifierEthiopicAmeteMihret, "ethiopic");
+ CONST_STRING_DECL(kCFCalendarIdentifierEthiopicAmeteAlem, "ethiopic-amete-alem");
+diff --git a/CFPropertyList.c b/CFPropertyList.c
+index 0584c01..da2bd42 100644
+--- a/CFPropertyList.c
++++ b/CFPropertyList.c
+@@ -533,6 +533,19 @@ static void _CFAppendXML0(CFTypeRef object, UInt32 indentation, CFMutableDataRef
+         _plistAppendUTF8CString(xmlString, "</");
+         _plistAppendCharacters(xmlString, CFXMLPlistTagsUnicode[STRING_IX], STRING_TAG_LENGTH);
+         _plistAppendUTF8CString(xmlString, ">\n");
++    } else if (typeID == _CFKeyedArchiverUIDGetTypeID()) {
++	// The form the parser turns back into the reference of a keyed archive.
++	char value[32];
++	snprintf(value, sizeof(value), "%u", (unsigned)_CFKeyedArchiverUIDGetValue((CFKeyedArchiverUIDRef)object));
++        _plistAppendUTF8CString(xmlString, "<dict>\n");
++        _appendIndents(indentation + 1, xmlString);
++        _plistAppendUTF8CString(xmlString, "<key>CF$UID</key>\n");
++        _appendIndents(indentation + 1, xmlString);
++        _plistAppendUTF8CString(xmlString, "<integer>");
++        _plistAppendUTF8CString(xmlString, value);
++        _plistAppendUTF8CString(xmlString, "</integer>\n");
++        _appendIndents(indentation, xmlString);
++        _plistAppendUTF8CString(xmlString, "</dict>\n");
+     } else if (typeID == arraytype) {
+         UInt32 i, count = CFArrayGetCount((CFArrayRef)object);
+         if (count == 0) {
+@@ -2779,7 +2792,7 @@ CFDataRef CFPropertyListCreateData(CFAllocatorRef allocator, CFPropertyListRef p
+     
+     CFStringRef validErr = NULL;
+     if (!_CFPropertyListIsValidWithErrorString(propertyList, format, &validErr)) {
+-        CFLog(kCFLogLevelError, CFSTR("Property list invalid for format: %d (%@)"), format, validErr);
++        if (error) *error = __CFPropertyListCreateError(kCFPropertyListWriteStreamError, CFSTR("Property list invalid for format: %d (%@)"), format, validErr);
+ 	if (validErr) CFRelease(validErr);
+         return NULL;
+     }
+@@ -2826,7 +2839,7 @@ CFIndex CFPropertyListWrite(CFPropertyListRef propertyList, CFWriteStreamRef str
+     
+     CFStringRef validErr = NULL;
+     if (!_CFPropertyListIsValidWithErrorString(propertyList, format, &validErr)) {
+-        CFLog(kCFLogLevelError, CFSTR("Property list invalid for format: %d (%@)"), format, validErr);
++        if (error) *error = __CFPropertyListCreateError(kCFPropertyListWriteStreamError, CFSTR("Property list invalid for format: %d (%@)"), format, validErr);
+ 	if (validErr) CFRelease(validErr);
+         return 0;
+     }
+diff --git a/CFStringTokenizer.c b/CFStringTokenizer.c
+index b16998d..882597b 100644
+--- a/CFStringTokenizer.c
++++ b/CFStringTokenizer.c
+@@ -2,13 +2,12 @@
+ //  CFStringTokenizer.c
+ //  CoreFoundation
+ //
+-//  Copyright (c) 2014 Apportable. All rights reserved.
+-//
+ 
+-#include "CFBase.h"
+-#include "CFRuntime.h"
++#include "CFInternal.h"
+ #include "CFStringTokenizer.h"
+ #include <unicode/ubrk.h>
++#include <unicode/uchar.h>
++#include <unicode/uscript.h>
+ 
+ #define TYPE_MASK 0x000000FF
+ 
+@@ -18,182 +17,202 @@ struct __CFStringTokenizer {
+     CFRange _range;
+     CFOptionFlags _options;
+     CFLocaleRef _locale;
+-    UBreakIterator *_break_itr;
++    UniChar *_text;		// of the range; the iterator reads it in place
++    UBreakIterator *_iterator;	// NULL for paragraphs
++    CFRange _token;		// in the range; its length is negative when there is none
++    CFIndex _next;		// where the search for the next token starts
+ };
+ 
+-static void __CFStringTokenizerDeallocate(CFTypeRef cf) {
+-    struct __CFStringTokenizer *tokenizer = (struct __CFStringTokenizer *)cf;
+-    if (tokenizer->_string) {
+-        CFRelease(tokenizer->_string);
+-    }
+-
+-    if (tokenizer->_locale) {
+-        CFRelease(tokenizer->_locale);
+-    }
+-
+-    if (tokenizer->_break_itr) {
+-        ubrk_close(tokenizer->_break_itr);
+-    }
++static void __CFStringTokenizerDropText(CFStringTokenizerRef tokenizer) {
++    if (tokenizer->_iterator) ubrk_close(tokenizer->_iterator);
++    tokenizer->_iterator = NULL;
++    free(tokenizer->_text);
++    tokenizer->_text = NULL;
++    if (tokenizer->_string) CFRelease(tokenizer->_string);
++    tokenizer->_string = NULL;
+ }
+ 
++static void __CFStringTokenizerDeallocate(CFTypeRef cf) {
++    CFStringTokenizerRef tokenizer = (CFStringTokenizerRef)cf;
++    __CFStringTokenizerDropText(tokenizer);
++    if (tokenizer->_locale) CFRelease(tokenizer->_locale);
++}
+ 
+ static CFTypeID __kCFStringTokenizerTypeID = _kCFRuntimeNotATypeID;
+ 
+ static const CFRuntimeClass __CFStringTokenizerClass = {
+-    _kCFRuntimeScannedObject,
++    0,
+     "CFStringTokenizer",
+-    NULL,   // init
+-    NULL,   // copy
++    NULL,	// init
++    NULL,	// copy
+     __CFStringTokenizerDeallocate,
+-    NULL,   // __CFStringTokenizerEqual,
+-    NULL,   // __CFStringTokenizerHash,
+-    NULL,   // 
+-    NULL
++    NULL,	// equal
++    NULL,	// hash
++    NULL,	//
++    NULL	// description
+ };
+ 
+-void __CFStringTokenizerInitialize(void) {
+-    __kCFStringTokenizerTypeID = _CFRuntimeRegisterClass(&__CFStringTokenizerClass);
++CFTypeID CFStringTokenizerGetTypeID(void) {
++    static dispatch_once_t initOnce;
++    dispatch_once(&initOnce, ^{ __kCFStringTokenizerTypeID = _CFRuntimeRegisterClass(&__CFStringTokenizerClass); });
++    return __kCFStringTokenizerTypeID;
+ }
+ 
++static Boolean __CFStringTokenizerSetText(CFStringTokenizerRef tokenizer, CFStringRef string, CFRange range) {
++    __CFStringTokenizerDropText(tokenizer);
++    tokenizer->_string = CFStringCreateCopy(kCFAllocatorSystemDefault, string);
++    tokenizer->_range = range;
++    tokenizer->_token = CFRangeMake(kCFNotFound, -1);
++    tokenizer->_next = 0;
++    if (range.length > INT32_MAX) return false;
++    tokenizer->_text = malloc((range.length + 1) * sizeof(UniChar));
++    if (!tokenizer->_text) return false;
++    CFStringGetCharacters(string, range, tokenizer->_text);
++    tokenizer->_text[range.length] = 0;
+ 
+-CFTypeID CFStringTokenizerGetTypeID(void) {
+-    if (__kCFStringTokenizerTypeID == _kCFRuntimeNotATypeID) {
+-        __CFStringTokenizerInitialize();
++    UBreakIteratorType type;
++    switch (tokenizer->_options & TYPE_MASK) {
++	case kCFStringTokenizerUnitWord:
++	case kCFStringTokenizerUnitWordBoundary: type = UBRK_WORD; break;
++	case kCFStringTokenizerUnitSentence: type = UBRK_SENTENCE; break;
++	case kCFStringTokenizerUnitLineBreak: type = UBRK_LINE; break;
++	default: return true;
+     }
+-    return __kCFStringTokenizerTypeID;
++    char locale[256] = "";
++    if (tokenizer->_locale) CFStringGetCString(CFLocaleGetIdentifier(tokenizer->_locale), locale, sizeof(locale), kCFStringEncodingASCII);
++    UErrorCode status = U_ZERO_ERROR;
++    tokenizer->_iterator = ubrk_open(type, locale, (const UChar *)tokenizer->_text, (int32_t)range.length, &status);
++    return U_SUCCESS(status) && tokenizer->_iterator;
+ }
+ 
+-#define BUFFER_SIZE 768
+-
+ CFStringTokenizerRef CFStringTokenizerCreate(CFAllocatorRef allocator, CFStringRef string, CFRange range, CFOptionFlags options, CFLocaleRef locale) {
+     CFIndex size = sizeof(struct __CFStringTokenizer) - sizeof(CFRuntimeBase);
+-    struct __CFStringTokenizer *tokenizer = (struct __CFStringTokenizer *)_CFRuntimeCreateInstance(allocator, CFStringTokenizerGetTypeID(), size, NULL);
+-    tokenizer->_string = CFStringCreateCopy(allocator, string);
+-    tokenizer->_range = range;
++    CFStringTokenizerRef tokenizer = (CFStringTokenizerRef)_CFRuntimeCreateInstance(allocator, CFStringTokenizerGetTypeID(), size, NULL);
++    if (!tokenizer) return NULL;
+     tokenizer->_options = options;
+-    if (locale == NULL) {
+-        tokenizer->_locale = CFLocaleCopyCurrent();
+-    } else {
+-        tokenizer->_locale = CFRetain(locale);
+-    }
+-
+-
+-    CFStringRef localeName = locale ? CFLocaleGetIdentifier(locale) : CFSTR("");
+-    char buffer[BUFFER_SIZE];
+-    const char *cstr = CFStringGetCStringPtr(localeName, kCFStringEncodingASCII);
+-    if (NULL == cstr) {
+-        if (CFStringGetCString(localeName, buffer, BUFFER_SIZE, kCFStringEncodingASCII)) {
+-            cstr = buffer;
+-        }
+-    }
+-
+-    if (NULL == cstr) {
+-        CFRelease((CFTypeRef)tokenizer);
+-        return NULL;
++    tokenizer->_locale = locale ? (CFLocaleRef)CFRetain(locale) : CFLocaleCopyCurrent();
++    if (!__CFStringTokenizerSetText(tokenizer, string, range)) {
++	CFRelease(tokenizer);
++	return NULL;
+     }
++    return tokenizer;
++}
+ 
+-    UBreakIteratorType type;
+-    // UBRK_CHARACTER, UBRK_WORD, UBRK_LINE, UBRK_SENTENCE
+-    switch (options & TYPE_MASK) { // mask off the high bits since they can be options
+-        case kCFStringTokenizerUnitWord:
+-        case kCFStringTokenizerUnitWordBoundary:
+-            type = UBRK_WORD;
+-            break;
+-        case kCFStringTokenizerUnitSentence:
+-        case kCFStringTokenizerUnitParagraph: // this seems incorrect.
+-            type = UBRK_SENTENCE;
+-            break;
+-        case kCFStringTokenizerUnitLineBreak:
+-            type = UBRK_LINE;
+-            break;
+-    }
++void CFStringTokenizerSetString(CFStringTokenizerRef tokenizer, CFStringRef string, CFRange range) {
++    __CFStringTokenizerSetText(tokenizer, string, range);
++}
+ 
+-    UChar stack_text[BUFFER_SIZE] = {0};
+-    UChar *text = &stack_text[0];
+-    CFIndex len = CFStringGetLength(string);
+-    if (len > BUFFER_SIZE) {
+-        text = malloc(len * sizeof(UChar));
+-        if (text == NULL) {
+-            CFRelease(tokenizer);
+-            return NULL;
+-        }
+-    }
+-    CFStringGetCharacters(string, CFRangeMake(0, len), (UniChar *)text);
+-    UErrorCode err = 0;
+-    tokenizer->_break_itr = ubrk_open(type, cstr, text, len, &err);
+-    if (text != &stack_text[0]) {
+-        free(text);
++// The segment between two boundaries that holds an index.
++static Boolean __CFStringTokenizerSegment(CFStringTokenizerRef tokenizer, CFIndex index, CFRange *segment, int32_t *rule) {
++    if (index < 0 || index >= tokenizer->_range.length) return false;
++    if (!tokenizer->_iterator) {
++	CFIndex start, end;
++	CFStringGetParagraphBounds(tokenizer->_string, CFRangeMake(tokenizer->_range.location + index, 0), &start, &end, NULL);
++	start = __CFMax(start - tokenizer->_range.location, 0);
++	end = __CFMin(end - tokenizer->_range.location, tokenizer->_range.length);
++	*segment = CFRangeMake(start, end - start);
++	*rule = 0;
++	return true;
+     }
++    int32_t end = ubrk_following(tokenizer->_iterator, (int32_t)index);
++    if (end == UBRK_DONE) end = (int32_t)tokenizer->_range.length;
++    *rule = ubrk_getRuleStatus(tokenizer->_iterator);
++    int32_t start = ubrk_preceding(tokenizer->_iterator, end);
++    if (start == UBRK_DONE) start = 0;
++    *segment = CFRangeMake(start, end - start);
++    return true;
++}
+ 
+-    if (tokenizer->_break_itr == NULL) {
+-        CFRelease(tokenizer);
+-        return NULL;
++static CFStringTokenizerTokenType __CFStringTokenizerTake(CFStringTokenizerRef tokenizer, CFRange segment) {
++    tokenizer->_token = segment;
++    tokenizer->_next = segment.location + segment.length;
++    CFStringTokenizerTokenType type = kCFStringTokenizerTokenNormal;
++    for (int32_t i = (int32_t)segment.location, end = i + (int32_t)segment.length; i < end;) {
++	UChar32 c;
++	U16_NEXT(tokenizer->_text, i, end, c);
++	if (u_isdigit(c)) type |= kCFStringTokenizerTokenHasHasNumbersMask;
++	if (!u_isalpha(c)) type |= kCFStringTokenizerTokenHasNonLettersMask;
++	UErrorCode status = U_ZERO_ERROR;
++	UScriptCode script = uscript_getScript(c, &status);
++	if (script == USCRIPT_HAN || script == USCRIPT_HIRAGANA || script == USCRIPT_KATAKANA) type |= kCFStringTokenizerTokenIsCJWordMask;
+     }
+-
+-    return tokenizer;
++    return type;
+ }
+ 
+-/*
+-This requires a fairly massive database and heuristic modeling of langauge.
+-CFStringRef CFStringTokenizerCopyBestStringLanguage(CFStringRef string, CFRange range) {
+-
++static CFStringTokenizerTokenType __CFStringTokenizerNone(CFStringTokenizerRef tokenizer) {
++    tokenizer->_token = CFRangeMake(kCFNotFound, -1);
++    return kCFStringTokenizerTokenNone;
+ }
+-*/
+-
+-void CFStringTokenizerSetString(CFStringTokenizerRef tokenizer, CFStringRef string, CFRange range) {
+-
+-#warning TODO: range is not handled currently
+ 
+-    UChar stack_text[BUFFER_SIZE] = { 0 };
+-    UChar *text = &stack_text[0];
+-    CFIndex len = CFStringGetLength(string);
+-    if (len > BUFFER_SIZE) {
+-        text = malloc(len * sizeof(UChar));
+-        if (text == NULL) {
+-            return;
+-        }
+-    }
+-    CFStringGetCharacters(string, CFRangeMake(0, len), (UniChar *)text);
+-    UErrorCode err = 0;
+-    ubrk_setText(tokenizer->_break_itr, text, len, &err);
+-    if (text != &stack_text[0]) {
+-        free(text);
+-    }  
++// Between words there are spaces and punctuation, which are tokens only when
++// all word boundaries are asked for.
++static Boolean __CFStringTokenizerIsToken(CFStringTokenizerRef tokenizer, int32_t rule) {
++    return (tokenizer->_options & TYPE_MASK) != kCFStringTokenizerUnitWord || rule >= UBRK_WORD_NONE_LIMIT;
+ }
+ 
+ CFStringTokenizerTokenType CFStringTokenizerGoToTokenAtIndex(CFStringTokenizerRef tokenizer, CFIndex index) {
+-    int32_t res = ubrk_following(tokenizer->_break_itr, index);
+-    if (res == UBRK_DONE) {
+-        return kCFStringTokenizerTokenNone;
+-    } else {
+-        return kCFStringTokenizerTokenNormal;
+-    }
++    CFRange segment;
++    int32_t rule;
++    if (!__CFStringTokenizerSegment(tokenizer, index - tokenizer->_range.location, &segment, &rule) || !__CFStringTokenizerIsToken(tokenizer, rule)) return __CFStringTokenizerNone(tokenizer);
++    return __CFStringTokenizerTake(tokenizer, segment);
+ }
+ 
+ CFStringTokenizerTokenType CFStringTokenizerAdvanceToNextToken(CFStringTokenizerRef tokenizer) {
+-    int32_t type = ubrk_next(tokenizer->_break_itr);
+-    return type == UBRK_DONE ? kCFStringTokenizerTokenNone : kCFStringTokenizerTokenNormal;
++    CFRange segment;
++    int32_t rule;
++    while (__CFStringTokenizerSegment(tokenizer, tokenizer->_next, &segment, &rule)) {
++	if (__CFStringTokenizerIsToken(tokenizer, rule)) return __CFStringTokenizerTake(tokenizer, segment);
++	tokenizer->_next = segment.location + segment.length;
++    }
++    return __CFStringTokenizerNone(tokenizer);
+ }
+ 
+ CFRange CFStringTokenizerGetCurrentTokenRange(CFStringTokenizerRef tokenizer) {
+-    int32_t prev = ubrk_previous(tokenizer->_break_itr);
+-    int32_t curr = ubrk_next(tokenizer->_break_itr);
+-    if (curr == UBRK_DONE) {
+-        return CFRangeMake(0, -1);
+-    } else {
+-        return CFRangeMake(prev, curr - prev);
++    if (tokenizer->_token.length < 0) return CFRangeMake(kCFNotFound, 0);
++    return CFRangeMake(tokenizer->_range.location + tokenizer->_token.location, tokenizer->_token.length);
++}
++
++// Languages that can be told by their script alone; for the rest NULL is the
++// documented answer.
++static CFStringRef __CFStringTokenizerLanguageOfText(const UniChar *text, CFIndex length) {
++    static const struct { UScriptCode script; const char *language; } known[] = {
++	{ USCRIPT_HIRAGANA, "ja" }, { USCRIPT_KATAKANA, "ja" }, { USCRIPT_HANGUL, "ko" }, { USCRIPT_GREEK, "el" }, { USCRIPT_HEBREW, "he" },
++	{ USCRIPT_THAI, "th" }, { USCRIPT_ARMENIAN, "hy" }, { USCRIPT_GEORGIAN, "ka" },
++    };
++    for (int32_t i = 0; i < length;) {
++	UChar32 c;
++	U16_NEXT(text, i, length, c);
++	UErrorCode status = U_ZERO_ERROR;
++	UScriptCode script = uscript_getScript(c, &status);
++	for (size_t k = 0; k < sizeof(known) / sizeof(*known); k++)
++	    if (known[k].script == script) return CFStringCreateWithCString(kCFAllocatorSystemDefault, known[k].language, kCFStringEncodingASCII);
+     }
++    return NULL;
++}
++
++CFStringRef CFStringTokenizerCopyBestStringLanguage(CFStringRef string, CFRange range) {
++    UniChar *text = malloc((range.length + 1) * sizeof(UniChar));
++    if (!text) return NULL;
++    CFStringGetCharacters(string, range, text);
++    CFStringRef language = __CFStringTokenizerLanguageOfText(text, range.length);
++    free(text);
++    return language;
+ }
+ 
+ CFTypeRef CFStringTokenizerCopyCurrentTokenAttribute(CFStringTokenizerRef tokenizer, CFOptionFlags attribute) {
+-    // docs says this can validly return null, seems reasonable...
++    if (tokenizer->_token.length <= 0) return NULL;
++    const UniChar *text = tokenizer->_text + tokenizer->_token.location;
++    if (attribute == kCFStringTokenizerAttributeLanguage) return __CFStringTokenizerLanguageOfText(text, tokenizer->_token.length);
++    if (attribute == kCFStringTokenizerAttributeLatinTranscription) {
++	CFMutableStringRef latin = CFStringCreateMutable(kCFAllocatorSystemDefault, 0);
++	CFStringAppendCharacters(latin, text, tokenizer->_token.length);
++	if (CFStringTransform(latin, NULL, kCFStringTransformToLatin, false)) return latin;
++	CFRelease(latin);
++    }
+     return NULL;
+ }
+ 
+-/*
+-This requires linguistic databases for compound words.
++// Compound words are not taken apart, and no token is reported to have any.
+ CFIndex CFStringTokenizerGetCurrentSubTokens(CFStringTokenizerRef tokenizer, CFRange *ranges, CFIndex maxRangeLength, CFMutableArrayRef derivedSubTokens) {
+-
++    return 0;
+ }
+-*/
+-
+diff --git a/CFURLConstants.c b/CFURLConstants.c
+index 06f29d4..f851a68 100644
+--- a/CFURLConstants.c
++++ b/CFURLConstants.c
+@@ -165,3 +165,34 @@ const CFStringRef _kCFURLVolumeRefNumKey = CFSTR("_NSURLVolumeRefNumKey");
+ const CFStringRef _kCFURLVolumeUUIDStringKey = CFSTR("NSURLVolumeUUIDStringKey");
+ const CFStringRef _kCFURLVolumeiDiskUserNameKey = CFSTR("_NSURLVolumeiDiskUserNameKey");
+ const CFStringRef _kCFURLWriterBundleIdentifierKey = CFSTR("_NSURLWriterBundleIdentifierKey");
++
++const CFStringRef kCFURLKeysOfUnsetValuesKey = CFSTR("NSURLKeysOfUnsetValuesKey");
++const CFStringRef kCFURLIsApplicationKey = CFSTR("NSURLIsApplicationKey");
++const CFStringRef kCFURLApplicationIsScriptableKey = CFSTR("NSURLApplicationIsScriptableKey");
++const CFStringRef kCFURLFileContentIdentifierKey = CFSTR("NSURLFileContentIdentifierKey");
++const CFStringRef kCFURLMayShareFileContentKey = CFSTR("NSURLMayShareFileContentKey");
++const CFStringRef kCFURLMayHaveExtendedAttributesKey = CFSTR("NSURLMayHaveExtendedAttributesKey");
++const CFStringRef kCFURLIsPurgeableKey = CFSTR("NSURLIsPurgeableKey");
++const CFStringRef kCFURLIsSparseKey = CFSTR("NSURLIsSparseKey");
++const CFStringRef kCFURLTagNamesKey = CFSTR("NSURLTagNamesKey");
++const CFStringRef kCFURLCanonicalPathKey = CFSTR("NSURLCanonicalPathKey");
++const CFStringRef kCFURLGenerationIdentifierKey = CFSTR("NSURLGenerationIdentifierKey");
++const CFStringRef kCFURLDocumentIdentifierKey = CFSTR("NSURLDocumentIdentifierKey");
++const CFStringRef kCFURLAddedToDirectoryDateKey = CFSTR("NSURLAddedToDirectoryDateKey");
++const CFStringRef kCFURLQuarantinePropertiesKey = CFSTR("NSURLQuarantinePropertiesKey");
++const CFStringRef kCFURLFileProtectionKey = CFSTR("NSURLFileProtectionKey");
++const CFStringRef kCFURLFileProtectionNone = CFSTR("NSURLFileProtectionNone");
++const CFStringRef kCFURLFileProtectionComplete = CFSTR("NSURLFileProtectionComplete");
++const CFStringRef kCFURLFileProtectionCompleteUnlessOpen = CFSTR("NSURLFileProtectionCompleteUnlessOpen");
++const CFStringRef kCFURLFileProtectionCompleteUntilFirstUserAuthentication = CFSTR("NSURLFileProtectionCompleteUntilFirstUserAuthentication");
++const CFStringRef kCFURLVolumeAvailableCapacityForOpportunisticUsageKey = CFSTR("NSURLVolumeAvailableCapacityForOpportunisticUsageKey");
++const CFStringRef kCFURLVolumeIsEncryptedKey = CFSTR("NSURLVolumeIsEncryptedKey");
++const CFStringRef kCFURLVolumeIsRootFileSystemKey = CFSTR("NSURLVolumeIsRootFileSystemKey");
++const CFStringRef kCFURLVolumeSupportsCompressionKey = CFSTR("NSURLVolumeSupportsCompressionKey");
++const CFStringRef kCFURLVolumeSupportsFileCloningKey = CFSTR("NSURLVolumeSupportsFileCloningKey");
++const CFStringRef kCFURLVolumeSupportsSwapRenamingKey = CFSTR("NSURLVolumeSupportsSwapRenamingKey");
++const CFStringRef kCFURLVolumeSupportsExclusiveRenamingKey = CFSTR("NSURLVolumeSupportsExclusiveRenamingKey");
++const CFStringRef kCFURLVolumeSupportsImmutableFilesKey = CFSTR("NSURLVolumeSupportsImmutableFilesKey");
++const CFStringRef kCFURLVolumeSupportsAccessPermissionsKey = CFSTR("NSURLVolumeSupportsAccessPermissionsKey");
++const CFStringRef kCFURLVolumeSupportsFileProtectionKey = CFSTR("NSURLVolumeSupportsFileProtectionKey");
++const CFStringRef kCFURLUbiquitousItemIsExcludedFromSyncKey = CFSTR("NSURLUbiquitousItemIsExcludedFromSyncKey");
+diff --git a/CFURLResource.c b/CFURLResource.c
+new file mode 100644
+index 0000000..f93c82b
+--- /dev/null
++++ b/CFURLResource.c
+@@ -0,0 +1,1401 @@
++/*
++ * Resource properties and bookmarks of file system URLs, as documented in
++ * CFURL.h: properties are read from the file system on demand and cached by
++ * the URL until the cache is cleared; temporary properties live in the cache
++ * only.
++ */
++
++#include "CFInternal.h"
++#include "CFPriv.h"
++#include <CoreFoundation/CFURL.h>
++#include <dirent.h>
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <pthread.h>
++#include <sys/attr.h>
++#include <sys/mount.h>
++#include <sys/stat.h>
++#include <sys/time.h>
++#include <sys/xattr.h>
++#include <unistd.h>
++
++extern CFMutableDictionaryRef __CFURLResourceInfoPtr(CFURLRef url);
++extern void __CFURLSetResourceInfoPtr(CFURLRef url, void *info);
++
++// Cocoa's codes for file errors
++enum {
++    kFileNoSuchFile = 4,
++    kFileReadUnknown = 256,
++    kFileReadNoPermission = 257,
++    kFileReadCorrupt = 259,
++    kFileReadNoSuchFile = 260,
++    kFileReadUnsupportedScheme = 262,
++    kFileWriteUnknown = 512,
++    kFileWriteNoPermission = 513,
++    kFileWriteFileExists = 516,
++    kFileWriteUnsupportedScheme = 518,
++    kFileWriteOutOfSpace = 640,
++    kFileWriteVolumeReadOnly = 642,
++};
++
++#define FINDER_INFO "com.apple.FinderInfo"
++#define TAGS "com.apple.metadata:_kMDItemUserTags"
++#define BACKUP_EXCLUDE "com.apple.metadata:com_apple_backup_excludeItem"
++
++static void setError(CFErrorRef *error, CFIndex code, CFURLRef url, int posix)
++{
++    if (!error)
++        return;
++    CFMutableDictionaryRef info = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    if (url)
++    {
++        CFDictionarySetValue(info, kCFErrorURLKey, url);
++        CFStringRef path = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
++        if (path)
++        {
++            CFDictionarySetValue(info, kCFErrorFilePathKey, path);
++            CFRelease(path);
++        }
++    }
++    if (posix)
++    {
++        CFErrorRef underlying = CFErrorCreate(kCFAllocatorSystemDefault, kCFErrorDomainPOSIX, posix, NULL);
++        CFDictionarySetValue(info, kCFErrorUnderlyingErrorKey, underlying);
++        CFRelease(underlying);
++    }
++    *error = CFErrorCreate(kCFAllocatorSystemDefault, kCFErrorDomainCocoa, code, info);
++    CFRelease(info);
++}
++
++static void setReadError(CFErrorRef *error, CFURLRef url, int posix)
++{
++    setError(error, posix == ENOENT || posix == ENOTDIR ? kFileReadNoSuchFile :
++        posix == EACCES || posix == EPERM ? kFileReadNoPermission : kFileReadUnknown, url, posix);
++}
++
++static void setWriteError(CFErrorRef *error, CFURLRef url, int posix)
++{
++    setError(error, posix == ENOENT || posix == ENOTDIR ? kFileNoSuchFile :
++        posix == EACCES || posix == EPERM ? kFileWriteNoPermission : posix == EEXIST ? kFileWriteFileExists :
++        posix == ENOSPC || posix == EDQUOT ? kFileWriteOutOfSpace : posix == EROFS ? kFileWriteVolumeReadOnly : kFileWriteUnknown, url, posix);
++}
++
++/* ---- the cache ---- */
++
++static pthread_mutex_t cacheLock = PTHREAD_MUTEX_INITIALIZER;
++
++// Properties are kept under their own key, temporary ones under a prefixed one.
++static CFStringRef copyTemporaryKey(CFStringRef key)
++{
++    return CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("temporary:%@"), key);
++}
++
++static void cacheSet(CFURLRef url, CFStringRef key, CFTypeRef value)
++{
++    pthread_mutex_lock(&cacheLock);
++    CFMutableDictionaryRef cache = __CFURLResourceInfoPtr(url);
++    if (!cache)
++    {
++        cache = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, &kCFCopyStringDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++        __CFURLSetResourceInfoPtr(url, cache); // retains it
++        CFRelease(cache);
++        cache = __CFURLResourceInfoPtr(url);
++    }
++    CFDictionarySetValue(cache, key, value ?: kCFNull);
++    pthread_mutex_unlock(&cacheLock);
++}
++
++static Boolean cacheCopy(CFURLRef url, CFStringRef key, CFTypeRef *value)
++{
++    CFStringRef temporary = copyTemporaryKey(key);
++    pthread_mutex_lock(&cacheLock);
++    CFMutableDictionaryRef cache = __CFURLResourceInfoPtr(url);
++    CFTypeRef found = cache ? CFDictionaryGetValue(cache, temporary) ?: CFDictionaryGetValue(cache, key) : NULL;
++    if (found)
++        CFRetain(found);
++    pthread_mutex_unlock(&cacheLock);
++    CFRelease(temporary);
++    if (!found)
++        return false;
++    if (found == kCFNull)
++    {
++        CFRelease(found);
++        found = NULL;
++    }
++    *value = found;
++    return true;
++}
++
++void CFURLClearResourcePropertyCacheForKey(CFURLRef url, CFStringRef key)
++{
++    CFStringRef temporary = copyTemporaryKey(key);
++    pthread_mutex_lock(&cacheLock);
++    CFMutableDictionaryRef cache = __CFURLResourceInfoPtr(url);
++    if (cache)
++    {
++        CFDictionaryRemoveValue(cache, key);
++        CFDictionaryRemoveValue(cache, temporary);
++    }
++    pthread_mutex_unlock(&cacheLock);
++    CFRelease(temporary);
++}
++
++void CFURLClearResourcePropertyCache(CFURLRef url)
++{
++    pthread_mutex_lock(&cacheLock);
++    CFMutableDictionaryRef cache = __CFURLResourceInfoPtr(url);
++    if (cache)
++        CFDictionaryRemoveAllValues(cache);
++    pthread_mutex_unlock(&cacheLock);
++}
++
++// NSURL drops what it read from the file system, but not temporary values.
++CF_PRIVATE void _CFURLClearNonTemporaryResourceProperties(CFURLRef url)
++{
++    pthread_mutex_lock(&cacheLock);
++    CFMutableDictionaryRef cache = __CFURLResourceInfoPtr(url);
++    CFIndex count = cache ? CFDictionaryGetCount(cache) : 0;
++    if (count)
++    {
++        CFStringRef keys[count];
++        CFDictionaryGetKeysAndValues(cache, (const void **)keys, NULL);
++        for (CFIndex i = 0; i < count; i++)
++            if (!CFStringHasPrefix(keys[i], CFSTR("temporary:")))
++                CFDictionaryRemoveValue(cache, keys[i]);
++    }
++    pthread_mutex_unlock(&cacheLock);
++}
++
++void CFURLSetTemporaryResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef value)
++{
++    if (!value)
++        return;
++    CFStringRef temporary = copyTemporaryKey(key);
++    cacheSet(url, temporary, value);
++    CFRelease(temporary);
++}
++
++/* ---- reading ---- */
++
++typedef struct {
++    CFURLRef url;
++    char path[PATH_MAX];
++    struct stat info; // of the item itself: a symbolic link is not followed
++    struct statfs volume;
++    Boolean haveInfo, haveVolume;
++} Item;
++
++static Boolean itemInit(Item *item, CFURLRef url)
++{
++    item->url = url;
++    item->haveInfo = item->haveVolume = false;
++    if (!CFURLGetFileSystemRepresentation(url, true, (UInt8 *)item->path, sizeof(item->path)))
++        return false;
++    // A trailing slash would have the kernel follow a link.
++    size_t length = strlen(item->path);
++    while (length > 1 && item->path[length - 1] == '/')
++        item->path[--length] = 0;
++    return true;
++}
++
++static Boolean itemStat(Item *item)
++{
++    if (!item->haveInfo)
++        item->haveInfo = lstat(item->path, &item->info) == 0;
++    return item->haveInfo;
++}
++
++static Boolean itemVolume(Item *item)
++{
++    if (!item->haveVolume)
++        item->haveVolume = statfs(item->path, &item->volume) == 0;
++    return item->haveVolume;
++}
++
++static CFTypeRef boolean(Boolean value)
++{
++    return CFRetain(value ? kCFBooleanTrue : kCFBooleanFalse);
++}
++
++static CFTypeRef number(long long value)
++{
++    return CFNumberCreate(kCFAllocatorSystemDefault, kCFNumberLongLongType, &value);
++}
++
++static CFTypeRef string(const char *value)
++{
++    return CFStringCreateWithFileSystemRepresentation(kCFAllocatorSystemDefault, value);
++}
++
++static CFTypeRef date(struct timespec value)
++{
++    return CFDateCreate(kCFAllocatorSystemDefault, (value.tv_sec - kCFAbsoluteTimeIntervalSince1970) + value.tv_nsec / 1e9);
++}
++
++static CFTypeRef directoryURL(const char *path)
++{
++    return CFURLCreateFromFileSystemRepresentation(kCFAllocatorSystemDefault, (const UInt8 *)path, strlen(path), true);
++}
++
++static CFTypeRef copyPlistAttribute(const char *path, const char *name)
++{
++    ssize_t size = getxattr(path, name, NULL, 0, 0, XATTR_NOFOLLOW);
++    if (size <= 0)
++        return NULL;
++    CFMutableDataRef data = CFDataCreateMutable(kCFAllocatorSystemDefault, 0);
++    CFDataSetLength(data, size);
++    size = getxattr(path, name, CFDataGetMutableBytePtr(data), size, 0, XATTR_NOFOLLOW);
++    CFTypeRef value = size > 0 ? CFPropertyListCreateWithData(kCFAllocatorSystemDefault, data, kCFPropertyListImmutable, NULL, NULL) : NULL;
++    CFRelease(data);
++    return value;
++}
++
++static Boolean setPlistAttribute(const char *path, const char *name, CFTypeRef value)
++{
++    if (!value)
++        return removexattr(path, name, XATTR_NOFOLLOW) == 0 || errno == ENOATTR;
++    CFDataRef data = CFPropertyListCreateData(kCFAllocatorSystemDefault, value, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
++    if (!data)
++    {
++        errno = EINVAL;
++        return false;
++    }
++    Boolean ok = setxattr(path, name, CFDataGetBytePtr(data), CFDataGetLength(data), 0, XATTR_NOFOLLOW) == 0;
++    CFRelease(data);
++    return ok;
++}
++
++// The Finder flags are a big-endian word at offset 8 of the Finder information.
++static uint16_t finderFlags(const char *path, uint8_t info[32])
++{
++    memset(info, 0, 32);
++    getxattr(path, FINDER_INFO, info, 32, 0, XATTR_NOFOLLOW);
++    return info[8] << 8 | info[9];
++}
++
++// The name and color of a tag are separated by a newline.
++static CFTypeRef copyTagNames(const char *path)
++{
++    CFTypeRef tags = copyPlistAttribute(path, TAGS);
++    if (!tags || CFGetTypeID(tags) != CFArrayGetTypeID())
++    {
++        if (tags)
++            CFRelease(tags);
++        return NULL;
++    }
++    CFMutableArrayRef names = CFArrayCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeArrayCallBacks);
++    for (CFIndex i = 0; i < CFArrayGetCount(tags); i++)
++    {
++        CFStringRef tag = CFArrayGetValueAtIndex(tags, i);
++        if (CFGetTypeID(tag) != CFStringGetTypeID())
++            continue;
++        CFRange end = CFStringFind(tag, CFSTR("\n"), 0);
++        CFStringRef name = CFStringCreateWithSubstring(kCFAllocatorSystemDefault, tag, CFRangeMake(0, end.length ? end.location : CFStringGetLength(tag)));
++        CFArrayAppendValue(names, name);
++        CFRelease(name);
++    }
++    CFRelease(tags);
++    return names;
++}
++
++// Types belong to Launch Services, which sits above this library.
++static void *launchServices(const char *symbol)
++{
++    static void *handle;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        handle = dlopen("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices", RTLD_LAZY | RTLD_LOCAL);
++    });
++    return handle ? dlsym(handle, symbol) : NULL;
++}
++
++static Boolean typeConforms(CFStringRef type, CFStringRef other)
++{
++    Boolean (*conforms)(CFStringRef, CFStringRef) = launchServices("UTTypeConformsTo");
++    return type && conforms && conforms(type, other);
++}
++
++static CFStringRef copyType(Item *item)
++{
++    mode_t mode = item->info.st_mode;
++    if (S_ISLNK(mode))
++        return CFRetain(CFSTR("public.symlink"));
++    if (!S_ISREG(mode) && !S_ISDIR(mode))
++        return CFRetain(CFSTR("public.item"));
++    if (S_ISDIR(mode) && itemVolume(item) && !strcmp(item->path, item->volume.f_mntonname))
++        return CFRetain(CFSTR("public.volume"));
++
++    CFStringRef type = NULL;
++    CFStringRef extension = CFURLCopyPathExtension(item->url);
++    if (extension)
++    {
++        CFStringRef (*preferred)(CFStringRef, CFStringRef, CFStringRef) = launchServices("UTTypeCreatePreferredIdentifierForTag");
++        CFStringRef *class = launchServices("kUTTagClassFilenameExtension");
++        if (preferred && class && CFStringGetLength(extension))
++            type = preferred(*class, extension, S_ISDIR(mode) ? CFSTR("public.directory") : CFSTR("public.data"));
++        CFRelease(extension);
++    }
++    // A made-up type for an unknown extension on a directory is a plain folder.
++    if (S_ISDIR(mode) && (!type || CFStringHasPrefix(type, CFSTR("dyn."))))
++    {
++        if (type)
++            CFRelease(type);
++        type = CFRetain(CFSTR("public.folder"));
++    }
++    return type ?: CFRetain(CFSTR("public.data"));
++}
++
++static Boolean isPackage(Item *item)
++{
++    if (!S_ISDIR(item->info.st_mode))
++        return false;
++    uint8_t info[32];
++    if (finderFlags(item->path, info) & 0x2000) // kHasBundle
++        return true;
++    CFStringRef type = copyType(item);
++    Boolean package = typeConforms(type, CFSTR("com.apple.package")) || typeConforms(type, CFSTR("com.apple.bundle"));
++    CFRelease(type);
++    return package;
++}
++
++static CFTypeRef copyVolumeName(Item *item)
++{
++    struct {
++        uint32_t length;
++        attrreference_t name;
++        char text[NAME_MAX * 3 + 1];
++    } __attribute__((aligned(4), packed)) buffer;
++    struct attrlist list = { .bitmapcount = ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_NAME };
++    if (getattrlist(item->volume.f_mntonname, &list, &buffer, sizeof(buffer), 0) == 0 && buffer.name.attr_length > 1)
++        return string((char *)&buffer.name + buffer.name.attr_dataoffset);
++    const char *slash = strrchr(item->volume.f_mntonname, '/');
++    return string(slash && slash[1] ? slash + 1 : "/");
++}
++
++static CFTypeRef dataOf(const void *bytes, size_t length)
++{
++    return CFDataCreate(kCFAllocatorSystemDefault, bytes, length);
++}
++
++#define IS(name) CFEqual(key, name)
++
++static Boolean copyVolumeProperty(Item *item, CFStringRef key, CFTypeRef *value)
++{
++    struct statfs *v = &item->volume;
++    const char *mount = v->f_mntonname;
++    if (IS(kCFURLVolumeURLKey))
++        *value = directoryURL(mount);
++    else if (IS(kCFURLVolumeIdentifierKey))
++        *value = dataOf(&v->f_fsid, sizeof(v->f_fsid));
++    else if (IS(kCFURLVolumeLocalizedFormatDescriptionKey))
++        *value = string(v->f_fstypename);
++    else if (IS(kCFURLVolumeTotalCapacityKey))
++        *value = number((long long)v->f_blocks * v->f_bsize);
++    else if (IS(kCFURLVolumeAvailableCapacityKey) || IS(kCFURLVolumeAvailableCapacityForImportantUsageKey) || IS(kCFURLVolumeAvailableCapacityForOpportunisticUsageKey))
++        *value = number((long long)v->f_bavail * v->f_bsize);
++    else if (IS(kCFURLVolumeResourceCountKey))
++        *value = number((long long)(v->f_files - v->f_ffree));
++    else if (IS(kCFURLVolumeSupportsPersistentIDsKey) || IS(kCFURLVolumeSupportsSymbolicLinksKey) || IS(kCFURLVolumeSupportsVolumeSizesKey) || IS(kCFURLVolumeSupportsAdvisoryFileLockingKey))
++        *value = boolean(true);
++    else if (IS(kCFURLVolumeSupportsHardLinksKey))
++        *value = boolean(pathconf(mount, _PC_LINK_MAX) > 1);
++    else if (IS(kCFURLVolumeSupportsCaseSensitiveNamesKey))
++        *value = boolean(pathconf(mount, _PC_CASE_SENSITIVE) != 0);
++    else if (IS(kCFURLVolumeSupportsCasePreservedNamesKey))
++        *value = boolean(pathconf(mount, _PC_CASE_PRESERVING) != 0);
++    else if (IS(kCFURLVolumeIsBrowsableKey))
++        *value = boolean(!(v->f_flags & MNT_DONTBROWSE));
++    else if (IS(kCFURLVolumeIsAutomountedKey))
++        *value = boolean((v->f_flags & MNT_AUTOMOUNTED) != 0);
++    else if (IS(kCFURLVolumeIsLocalKey))
++        *value = boolean((v->f_flags & MNT_LOCAL) != 0);
++    else if (IS(kCFURLVolumeIsReadOnlyKey))
++        *value = boolean((v->f_flags & MNT_RDONLY) != 0);
++    else if (IS(kCFURLVolumeIsJournalingKey) || IS(kCFURLVolumeSupportsJournalingKey))
++        *value = boolean((v->f_flags & MNT_JOURNALED) != 0);
++    else if (IS(kCFURLVolumeIsRootFileSystemKey))
++        *value = boolean(!strcmp(mount, "/"));
++    else if (IS(kCFURLVolumeSupportsRenamingKey))
++        *value = boolean(false);
++    else if (IS(kCFURLVolumeNameKey) || IS(kCFURLVolumeLocalizedNameKey))
++        *value = copyVolumeName(item);
++    else
++        return false;
++    return true;
++}
++
++/* Finds the value of a property. No value and no error means that the
++ * resource does not have the property. */
++static CFTypeRef copyProperty(Item *item, CFStringRef key, CFErrorRef *error)
++{
++    CFURLRef url = item->url;
++    if (IS(kCFURLNameKey) || IS(kCFURLLocalizedNameKey))
++    {
++        const char *slash = strrchr(item->path, '/');
++        if (!itemStat(item))
++            goto fail;
++        return string(slash && slash[1] ? slash + 1 : item->path);
++    }
++    if (IS(kCFURLPathKey))
++        return string(item->path);
++    if (IS(kCFURLParentDirectoryURLKey))
++    {
++        if (!itemStat(item) || !itemVolume(item))
++            goto fail;
++        return !strcmp(item->path, item->volume.f_mntonname) ? NULL : CFURLCreateCopyDeletingLastPathComponent(kCFAllocatorSystemDefault, url);
++    }
++    if (!itemStat(item))
++        goto fail;
++
++    struct stat *info = &item->info;
++    mode_t mode = info->st_mode;
++    uint8_t finder[32];
++    if (IS(kCFURLIsRegularFileKey))
++        return boolean(S_ISREG(mode));
++    if (IS(kCFURLIsDirectoryKey))
++        return boolean(S_ISDIR(mode));
++    if (IS(kCFURLIsSymbolicLinkKey))
++        return boolean(S_ISLNK(mode));
++    if (IS(kCFURLIsVolumeKey))
++    {
++        if (!itemVolume(item))
++            goto fail;
++        return boolean(!strcmp(item->path, item->volume.f_mntonname));
++    }
++    if (IS(kCFURLIsPackageKey))
++        return boolean(isPackage(item));
++    if (IS(kCFURLIsApplicationKey))
++    {
++        CFStringRef type = copyType(item);
++        CFTypeRef value = boolean(typeConforms(type, CFSTR("com.apple.application")));
++        CFRelease(type);
++        return value;
++    }
++    if (IS(kCFURLIsSystemImmutableKey))
++        return boolean((info->st_flags & SF_IMMUTABLE) != 0);
++    if (IS(kCFURLIsUserImmutableKey))
++        return boolean((info->st_flags & UF_IMMUTABLE) != 0);
++    if (IS(kCFURLIsHiddenKey))
++    {
++        const char *slash = strrchr(item->path, '/');
++        return boolean((slash && slash[1] == '.') || (info->st_flags & UF_HIDDEN) || (finderFlags(item->path, finder) & 0x4000)); // kIsInvisible
++    }
++    if (IS(kCFURLHasHiddenExtensionKey))
++        return boolean(false);
++    if (IS(kCFURLCreationDateKey))
++        return date(info->st_birthtimespec);
++    if (IS(kCFURLContentAccessDateKey))
++        return date(info->st_atimespec);
++    if (IS(kCFURLContentModificationDateKey))
++        return date(info->st_mtimespec);
++    if (IS(kCFURLAttributeModificationDateKey))
++        return date(info->st_ctimespec);
++    if (IS(kCFURLLinkCountKey))
++        return number(info->st_nlink);
++    if (IS(kCFURLTypeIdentifierKey))
++        return copyType(item);
++    if (IS(kCFURLLocalizedTypeDescriptionKey))
++    {
++        CFStringRef (*describe)(CFStringRef) = launchServices("UTTypeCopyDescription");
++        CFStringRef type = copyType(item);
++        CFTypeRef value = describe ? describe(type) : NULL;
++        CFRelease(type);
++        return value;
++    }
++    if (IS(kCFURLLabelNumberKey))
++        return number(finderFlags(item->path, finder) >> 1 & 7);
++    if (IS(kCFURLTagNamesKey))
++        return copyTagNames(item->path);
++    if (IS(kCFURLFileResourceIdentifierKey))
++    {
++        uint64_t id[2] = { info->st_dev, info->st_ino };
++        return dataOf(id, sizeof(id));
++    }
++    if (IS(kCFURLGenerationIdentifierKey))
++    {
++        if (!S_ISREG(mode))
++            return NULL;
++        int64_t id[4] = { info->st_ino, info->st_mtimespec.tv_sec, info->st_mtimespec.tv_nsec, info->st_size };
++        return dataOf(id, sizeof(id));
++    }
++    if (IS(kCFURLIsSparseKey))
++        return S_ISREG(mode) ? boolean(info->st_blocks * 512LL < info->st_size) : NULL;
++    if (IS(kCFURLPreferredIOBlockSizeKey))
++        return number(info->st_blksize);
++    if (IS(kCFURLIsReadableKey))
++        return boolean(access(item->path, R_OK) == 0);
++    if (IS(kCFURLIsWritableKey))
++        return boolean(access(item->path, W_OK) == 0);
++    if (IS(kCFURLIsExecutableKey))
++        return boolean(access(item->path, X_OK) == 0);
++    if (IS(kCFURLIsExcludedFromBackupKey))
++    {
++        CFTypeRef mark = copyPlistAttribute(item->path, BACKUP_EXCLUDE);
++        if (mark)
++            CFRelease(mark);
++        return boolean(mark != NULL);
++    }
++    if (IS(kCFURLCanonicalPathKey))
++    {
++        char resolved[PATH_MAX];
++        if (!realpath(item->path, resolved))
++            goto fail;
++        return string(resolved);
++    }
++    if (IS(kCFURLIsMountTriggerKey) || IS(kCFURLIsUbiquitousItemKey))
++        return boolean(false);
++    if (IS(kCFURLFileResourceTypeKey))
++        return CFRetain(S_ISREG(mode) ? kCFURLFileResourceTypeRegular : S_ISDIR(mode) ? kCFURLFileResourceTypeDirectory :
++            S_ISLNK(mode) ? kCFURLFileResourceTypeSymbolicLink : S_ISFIFO(mode) ? kCFURLFileResourceTypeNamedPipe :
++            S_ISCHR(mode) ? kCFURLFileResourceTypeCharacterSpecial : S_ISBLK(mode) ? kCFURLFileResourceTypeBlockSpecial :
++            S_ISSOCK(mode) ? kCFURLFileResourceTypeSocket : kCFURLFileResourceTypeUnknown);
++    if (IS(kCFURLFileSizeKey) || IS(kCFURLTotalFileSizeKey))
++        return S_ISREG(mode) || S_ISLNK(mode) ? number(info->st_size) : NULL;
++    if (IS(kCFURLFileAllocatedSizeKey) || IS(kCFURLTotalFileAllocatedSizeKey))
++        return S_ISREG(mode) || S_ISLNK(mode) ? number(info->st_blocks * 512LL) : NULL;
++    if (IS(kCFURLIsAliasFileKey))
++    {
++        CFDataRef bookmark = S_ISREG(mode) ? CFURLCreateBookmarkDataFromFile(kCFAllocatorSystemDefault, url, NULL) : NULL;
++        if (bookmark)
++            CFRelease(bookmark);
++        return boolean(S_ISLNK(mode) || bookmark);
++    }
++
++    CFTypeRef value = NULL;
++    if (!itemVolume(item))
++        goto fail;
++    copyVolumeProperty(item, key, &value);
++    return value;
++
++fail:
++    setReadError(error, url, errno);
++    return NULL;
++}
++
++static Boolean copyCachedProperty(CFURLRef url, CFStringRef key, Item *item, Boolean *haveItem, CFTypeRef *value, CFErrorRef *error)
++{
++    *value = NULL;
++    if (cacheCopy(url, key, value))
++        return true;
++    if (!*haveItem)
++    {
++        if (!_CFURLIsFileURL(url) || !itemInit(item, url))
++        {
++            setError(error, kFileReadUnsupportedScheme, url, 0);
++            return false;
++        }
++        *haveItem = true;
++    }
++    CFErrorRef problem = NULL;
++    *value = copyProperty(item, key, &problem);
++    if (problem)
++    {
++        if (error)
++            *error = problem;
++        else
++            CFRelease(problem);
++        return false;
++    }
++    cacheSet(url, key, *value);
++    return true;
++}
++
++Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *valuePointer, CFErrorRef *error)
++{
++    if (error)
++        *error = NULL;
++    Item item;
++    Boolean haveItem = false;
++    CFTypeRef value;
++    Boolean ok = copyCachedProperty(url, key, &item, &haveItem, &value, error);
++    if (valuePointer)
++        *(CFTypeRef *)valuePointer = value;
++    else if (value)
++        CFRelease(value);
++    return ok;
++}
++
++CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys, CFErrorRef *error)
++{
++    if (error)
++        *error = NULL;
++    CFMutableDictionaryRef values = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, &kCFCopyStringDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    Item item;
++    Boolean haveItem = false;
++    for (CFIndex i = 0; i < CFArrayGetCount(keys); i++)
++    {
++        CFStringRef key = CFArrayGetValueAtIndex(keys, i);
++        CFTypeRef value;
++        if (!copyCachedProperty(url, key, &item, &haveItem, &value, error))
++        {
++            CFRelease(values);
++            return NULL;
++        }
++        if (value)
++        {
++            CFDictionarySetValue(values, key, value);
++            CFRelease(value);
++        }
++    }
++    return values;
++}
++
++/* ---- writing ---- */
++
++static Boolean setTime(const char *path, attrgroup_t which, CFTypeRef value)
++{
++    double seconds = CFDateGetAbsoluteTime(value) + kCFAbsoluteTimeIntervalSince1970, whole = floor(seconds);
++    struct timespec time = { whole, (seconds - whole) * 1e9 };
++    if (which != ATTR_CMN_CRTIME)
++    {
++        // The other of the two times stays as it is.
++        struct stat info;
++        if (lstat(path, &info))
++            return false;
++        struct timespec times[2] = { info.st_atimespec, info.st_mtimespec };
++        times[which == ATTR_CMN_MODTIME] = time;
++        return utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW) == 0;
++    }
++    struct attrlist list = { .bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = which };
++    return setattrlist(path, &list, &time, sizeof(time), FSOPT_NOFOLLOW) == 0;
++}
++
++static Boolean setFlag(const char *path, unsigned flag, Boolean on)
++{
++    struct stat info;
++    if (lstat(path, &info))
++        return false;
++    unsigned flags = on ? info.st_flags | flag : info.st_flags & ~flag;
++    return flags == info.st_flags || lchflags(path, flags) == 0;
++}
++
++static Boolean setProperty(Item *item, CFStringRef key, CFTypeRef value, CFErrorRef *error)
++{
++    const char *path = item->path;
++    CFTypeID type = value ? CFGetTypeID(value) : 0;
++    Boolean ok;
++    errno = 0;
++    if (!itemStat(item))
++        ok = false;
++    else if (IS(kCFURLNameKey) && type == CFStringGetTypeID())
++    {
++        char name[NAME_MAX + 1], target[PATH_MAX];
++        const char *slash = strrchr(path, '/');
++        struct stat existing;
++        if (!CFStringGetFileSystemRepresentation(value, name, sizeof(name)))
++            errno = ENAMETOOLONG;
++        else if (!name[0] || strchr(name, '/'))
++            errno = EINVAL;
++        else if (snprintf(target, sizeof(target), "%.*s/%s", slash ? (int)(slash - path) : 1, slash ? path : ".", name) >= (int)sizeof(target))
++            errno = ENAMETOOLONG;
++        // Changing only the case names the same item.
++        else if (lstat(target, &existing) == 0 && (existing.st_ino != item->info.st_ino || existing.st_dev != item->info.st_dev))
++            errno = EEXIST;
++        else
++            rename(path, target);
++        ok = errno == 0 || (errno == ENOENT && access(target, F_OK) == 0);
++    }
++    else if (IS(kCFURLIsSystemImmutableKey) && type == CFBooleanGetTypeID())
++        ok = setFlag(path, SF_IMMUTABLE, CFBooleanGetValue(value));
++    else if (IS(kCFURLIsUserImmutableKey) && type == CFBooleanGetTypeID())
++        ok = setFlag(path, UF_IMMUTABLE, CFBooleanGetValue(value));
++    else if (IS(kCFURLIsHiddenKey) && type == CFBooleanGetTypeID())
++        ok = setFlag(path, UF_HIDDEN, CFBooleanGetValue(value));
++    else if (IS(kCFURLCreationDateKey) && type == CFDateGetTypeID())
++        ok = setTime(path, ATTR_CMN_CRTIME, value);
++    else if (IS(kCFURLContentAccessDateKey) && type == CFDateGetTypeID())
++        ok = setTime(path, ATTR_CMN_ACCTIME, value);
++    else if (IS(kCFURLContentModificationDateKey) && type == CFDateGetTypeID())
++        ok = setTime(path, ATTR_CMN_MODTIME, value);
++    else if (IS(kCFURLIsExcludedFromBackupKey) && type == CFBooleanGetTypeID())
++        ok = setPlistAttribute(path, BACKUP_EXCLUDE, CFBooleanGetValue(value) ? CFSTR("com.apple.backupd") : NULL);
++    else if (IS(kCFURLTagNamesKey) && (!value || type == CFArrayGetTypeID()))
++        ok = setPlistAttribute(path, TAGS, value && CFArrayGetCount(value) ? value : NULL);
++    else if (IS(kCFURLLabelNumberKey) && type == CFNumberGetTypeID())
++    {
++        int label = -1;
++        CFNumberGetValue(value, kCFNumberIntType, &label);
++        uint8_t info[32];
++        finderFlags(path, info);
++        info[9] = (info[9] & ~0x0e) | (label << 1 & 0x0e);
++        errno = EINVAL;
++        ok = label >= 0 && label < 8 && setxattr(path, FINDER_INFO, info, sizeof(info), 0, XATTR_NOFOLLOW) == 0;
++    }
++    else
++    {
++        // Documented: setting a read-only property, or one the resource does
++        // not support, is ignored and no error.
++        return true;
++    }
++    if (!ok)
++        setWriteError(error, item->url, errno);
++    return ok;
++}
++
++Boolean CFURLSetResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef value, CFErrorRef *error)
++{
++    if (error)
++        *error = NULL;
++    Item item;
++    if (!_CFURLIsFileURL(url) || !itemInit(&item, url))
++    {
++        setError(error, kFileWriteUnsupportedScheme, url, 0);
++        return false;
++    }
++    if (!setProperty(&item, key, value == kCFNull ? NULL : value, error))
++        return false;
++    CFURLClearResourcePropertyCacheForKey(url, key);
++    return true;
++}
++
++Boolean CFURLSetResourcePropertiesForKeys(CFURLRef url, CFDictionaryRef values, CFErrorRef *error)
++{
++    if (error)
++        *error = NULL;
++    CFIndex count = CFDictionaryGetCount(values);
++    CFStringRef keys[count + 1];
++    CFTypeRef objects[count + 1];
++    CFDictionaryGetKeysAndValues(values, (const void **)keys, objects);
++    // Renaming comes last: the other properties need the item where it was.
++    for (CFIndex i = 0; i < count - 1; i++)
++        if (CFEqual(keys[i], kCFURLNameKey))
++        {
++            CFStringRef key = keys[i];
++            CFTypeRef object = objects[i];
++            keys[i] = keys[count - 1], objects[i] = objects[count - 1];
++            keys[count - 1] = key, objects[count - 1] = object;
++        }
++    for (CFIndex i = 0; i < count; i++)
++    {
++        CFErrorRef problem = NULL;
++        if (CFURLSetResourcePropertyForKey(url, keys[i], objects[i], &problem))
++            continue;
++        if (error)
++        {
++            // Tell which values were not set.
++            CFArrayRef unset = CFArrayCreate(kCFAllocatorSystemDefault, (const void **)keys + i, count - i, &kCFTypeArrayCallBacks);
++            CFDictionaryRef old = CFErrorCopyUserInfo(problem);
++            CFMutableDictionaryRef info = CFDictionaryCreateMutableCopy(kCFAllocatorSystemDefault, 0, old);
++            CFDictionarySetValue(info, kCFURLKeysOfUnsetValuesKey, unset);
++            *error = CFErrorCreate(kCFAllocatorSystemDefault, CFErrorGetDomain(problem), CFErrorGetCode(problem), info);
++            CFRelease(info);
++            CFRelease(old);
++            CFRelease(unset);
++        }
++        CFRelease(problem);
++        return false;
++    }
++    return true;
++}
++
++Boolean CFURLResourceIsReachable(CFURLRef url, CFErrorRef *error)
++{
++    if (error)
++        *error = NULL;
++    Item item;
++    if (!_CFURLIsFileURL(url) || !itemInit(&item, url))
++        setError(error, kFileReadUnsupportedScheme, url, 0);
++    else if (access(item.path, F_OK) == 0 || itemStat(&item))
++        return true;
++    else
++        setReadError(error, url, errno);
++    return false;
++}
++
++/* ---- bookmarks ----
++ *
++ * Bookmark data is documented as opaque. This follows the layout that several
++ * published descriptions of alias files agree on (for example
++ * https://mac-alias.readthedocs.io/en/latest/bookmark_fmt.html), so that data
++ * written on a Mac resolves by its path here. All numbers are little-endian:
++ * a 48 byte header, a word with the offset of the table of contents, then
++ * items made of a length, a type and the bytes padded to four. */
++
++enum {
++    kItemString = 0x0101,
++    kItemData = 0x0201,
++    kItemInt32 = 0x0303,
++    kItemInt64 = 0x0304,
++    kItemDate = 0x0400, // a big-endian double
++    kItemFalse = 0x0500,
++    kItemTrue = 0x0501,
++    kItemArray = 0x0601,
++    kItemURL = 0x0901,
++
++    kKeyPath = 0x1004,
++    kKeyFileIDs = 0x1005,
++    kKeyFileProperties = 0x1010,
++    kKeyCreationDate = 0x1040,
++    kKeyVolumePath = 0x2002,
++    kKeyVolumeURL = 0x2005,
++    kKeyVolumeName = 0x2010,
++    kKeyVolumeIsRoot = 0x2030,
++    kKeyContainer = 0xc001,
++    kKeyOptions = 0xd010,
++    // Values in the private range for what only this implementation reads: a
++    // path from the base URL and the requested resource properties.
++    kKeyRelativePath = 0x80001,
++    kKeyProperties = 0x80002,
++};
++
++#define HEADER_SIZE 48
++
++static void put32(CFMutableDataRef data, uint32_t value)
++{
++    value = CFSwapInt32HostToLittle(value);
++    CFDataAppendBytes(data, (UInt8 *)&value, 4);
++}
++
++// Appends an item and returns its offset from the end of the header.
++static uint32_t putItem(CFMutableDataRef data, uint32_t type, const void *bytes, size_t length)
++{
++    uint32_t offset = (uint32_t)CFDataGetLength(data) - HEADER_SIZE;
++    put32(data, (uint32_t)length);
++    put32(data, type);
++    CFDataAppendBytes(data, bytes, length);
++    CFDataIncreaseLength(data, -length & 3);
++    return offset;
++}
++
++static uint32_t putNumber(CFMutableDataRef data, uint64_t value)
++{
++    value = CFSwapInt64HostToLittle(value);
++    return putItem(data, kItemInt64, &value, 8);
++}
++
++static uint32_t putStringItem(CFMutableDataRef data, const char *value)
++{
++    return putItem(data, kItemString, value, strlen(value));
++}
++
++typedef struct {
++    uint32_t count;
++    uint32_t entries[32][2];
++} Contents;
++
++static void addKey(Contents *contents, uint32_t key, uint32_t offset)
++{
++    contents->entries[contents->count][0] = key;
++    contents->entries[contents->count++][1] = offset;
++}
++
++CFDataRef CFURLCreateBookmarkData(CFAllocatorRef allocator, CFURLRef url, CFURLBookmarkCreationOptions options, CFArrayRef properties, CFURLRef relativeTo, CFErrorRef *error)
++{
++    if (error)
++        *error = NULL;
++    Item item;
++    if (!_CFURLIsFileURL(url) || !itemInit(&item, url))
++    {
++        setError(error, kFileReadUnsupportedScheme, url, 0);
++        return NULL;
++    }
++    if (!itemStat(&item) || !itemVolume(&item))
++    {
++        setReadError(error, url, errno);
++        return NULL;
++    }
++
++    CFMutableDataRef data = CFDataCreateMutable(allocator, 0);
++    CFDataSetLength(data, HEADER_SIZE + 4);
++    Contents contents = { 0 };
++
++    // Every directory on the way with its file number
++    CFMutableDataRef names = CFDataCreateMutable(kCFAllocatorSystemDefault, 0), ids = CFDataCreateMutable(kCFAllocatorSystemDefault, 0);
++    char partial[PATH_MAX];
++    strlcpy(partial, item.path, sizeof(partial));
++    uint32_t depth = 0;
++    for (char *start = partial; *start;)
++    {
++        while (*start == '/')
++            start++;
++        if (!*start)
++            break;
++        char *end = start + strcspn(start, "/"), kept = *end;
++        *end = 0;
++        struct stat info;
++        put32(names, putStringItem(data, start));
++        put32(ids, putNumber(data, lstat(partial, &info) == 0 ? info.st_ino : 0));
++        depth++;
++        *end = kept;
++        start = end;
++    }
++    addKey(&contents, kKeyPath, putItem(data, kItemArray, CFDataGetBytePtr(names), CFDataGetLength(names)));
++    addKey(&contents, kKeyFileIDs, putItem(data, kItemArray, CFDataGetBytePtr(ids), CFDataGetLength(ids)));
++    CFRelease(names);
++    CFRelease(ids);
++
++    uint64_t kind[3] = {
++        CFSwapInt64HostToLittle(S_ISREG(item.info.st_mode) ? 1 : S_ISDIR(item.info.st_mode) ? 2 : S_ISLNK(item.info.st_mode) ? 4 : 0),
++        CFSwapInt64HostToLittle(15), 0 };
++    addKey(&contents, kKeyFileProperties, putItem(data, kItemData, kind, sizeof(kind)));
++    CFSwappedFloat64 created = CFConvertDoubleHostToSwapped((item.info.st_birthtimespec.tv_sec - kCFAbsoluteTimeIntervalSince1970) + item.info.st_birthtimespec.tv_nsec / 1e9);
++    addKey(&contents, kKeyCreationDate, putItem(data, kItemDate, &created, 8));
++
++    const char *mount = item.volume.f_mntonname;
++    addKey(&contents, kKeyVolumePath, putStringItem(data, mount));
++    if (!strcmp(mount, "/"))
++        addKey(&contents, kKeyVolumeIsRoot, putItem(data, kItemTrue, "", 0));
++    if (!(options & kCFURLBookmarkCreationMinimalBookmarkMask))
++    {
++        CFStringRef name = copyVolumeName(&item);
++        char text[NAME_MAX * 3 + 1];
++        if (name && CFStringGetFileSystemRepresentation(name, text, sizeof(text)))
++            addKey(&contents, kKeyVolumeName, putStringItem(data, text));
++        if (name)
++            CFRelease(name);
++    }
++    if (depth > 1)
++    {
++        uint32_t container = CFSwapInt32HostToLittle(depth - 2);
++        addKey(&contents, kKeyContainer, putItem(data, kItemInt32, &container, 4));
++    }
++    uint32_t created_with = CFSwapInt32HostToLittle((uint32_t)options);
++    addKey(&contents, kKeyOptions, putItem(data, kItemInt32, &created_with, 4));
++
++    Item base;
++    if (relativeTo && itemInit(&base, relativeTo) && itemStat(&base))
++    {
++        // The path from the base's directory, with ".." for each level up
++        if (!S_ISDIR(base.info.st_mode))
++        {
++            char *slash = strrchr(base.path, '/');
++            slash[slash == base.path] = 0;
++        }
++        size_t same = 0, i = 0;
++        for (; item.path[i] && item.path[i] == base.path[i]; i++)
++            if (item.path[i] == '/')
++                same = i;
++        if (!base.path[i] && (item.path[i] == '/' || !item.path[i]))
++            same = i;
++        char relative[PATH_MAX * 2] = "";
++        const char *up = base.path + same;
++        while (*(up += strspn(up, "/")))
++        {
++            strlcat(relative, "../", sizeof(relative));
++            up += strcspn(up, "/");
++        }
++        const char *down = item.path + same;
++        strlcat(relative, down + strspn(down, "/"), sizeof(relative));
++        addKey(&contents, kKeyRelativePath, putStringItem(data, relative));
++    }
++    if (properties && CFArrayGetCount(properties))
++    {
++        CFDictionaryRef values = CFURLCopyResourcePropertiesForKeys(url, properties, NULL);
++        // Only what a property list can hold travels with the bookmark.
++        CFMutableDictionaryRef kept = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++        for (CFIndex i = 0; values && i < CFArrayGetCount(properties); i++)
++        {
++            CFTypeRef key = CFArrayGetValueAtIndex(properties, i), value = CFDictionaryGetValue(values, key);
++            if (value && CFPropertyListIsValid(value, kCFPropertyListBinaryFormat_v1_0))
++                CFDictionarySetValue(kept, key, value);
++        }
++        CFDataRef plist = CFPropertyListCreateData(kCFAllocatorSystemDefault, kept, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
++        if (plist)
++        {
++            addKey(&contents, kKeyProperties, putItem(data, kItemData, CFDataGetBytePtr(plist), CFDataGetLength(plist)));
++            CFRelease(plist);
++        }
++        if (values)
++            CFRelease(values);
++        CFRelease(kept);
++    }
++
++    // The table is sorted by key.
++    for (uint32_t i = 1; i < contents.count; i++)
++        for (uint32_t j = i; j && contents.entries[j - 1][0] > contents.entries[j][0]; j--)
++            for (int k = 0; k < 2; k++)
++            {
++                uint32_t swap = contents.entries[j][k];
++                contents.entries[j][k] = contents.entries[j - 1][k];
++                contents.entries[j - 1][k] = swap;
++            }
++    uint32_t table = (uint32_t)CFDataGetLength(data) - HEADER_SIZE;
++    put32(data, contents.count * 12 + 12);
++    put32(data, 0xfffffffe);
++    put32(data, 1);
++    put32(data, 0);
++    put32(data, contents.count);
++    for (uint32_t i = 0; i < contents.count; i++)
++    {
++        put32(data, contents.entries[i][0]);
++        put32(data, contents.entries[i][1]);
++        put32(data, 0);
++    }
++    uint32_t header[5] = { 0, CFSwapInt32HostToLittle((uint32_t)CFDataGetLength(data)), CFSwapInt32HostToLittle(0x10040000), CFSwapInt32HostToLittle(HEADER_SIZE) };
++    memcpy(header, "book", 4);
++    memcpy(CFDataGetMutableBytePtr(data), header, 16);
++    table = CFSwapInt32HostToLittle(table);
++    memcpy(CFDataGetMutableBytePtr(data) + HEADER_SIZE, &table, 4);
++    return data;
++}
++
++typedef struct {
++    const uint8_t *body; // what follows the header
++    uint32_t length;
++    uint32_t table;
++} Bookmark;
++
++static uint32_t get32(const Bookmark *b, uint64_t offset)
++{
++    uint32_t value = 0;
++    if (offset + 4 <= b->length)
++        memcpy(&value, b->body + offset, 4);
++    return CFSwapInt32LittleToHost(value);
++}
++
++static Boolean openBookmark(Bookmark *b, const uint8_t *bytes, CFIndex length)
++{
++    if (length < HEADER_SIZE + 4 || memcmp(bytes, "book", 4))
++        return false;
++    Bookmark whole = { bytes, (uint32_t)MIN(length, INT32_MAX) };
++    uint32_t header = get32(&whole, 12);
++    if (header < 16 || header > whole.length - 4 || get32(&whole, 4) > whole.length)
++        return false;
++    b->body = bytes + header;
++    b->length = whole.length - header;
++    b->table = get32(b, 0);
++    return b->table && b->table <= b->length - 4;
++}
++
++// The bytes of the item at an offset, or NULL when it leaves the data.
++static const uint8_t *itemAt(const Bookmark *b, uint32_t offset, uint32_t *type, uint32_t *length)
++{
++    if (offset < 4 || (uint64_t)offset + 8 > b->length)
++        return NULL;
++    *length = get32(b, offset);
++    *type = get32(b, offset + 4);
++    return (uint64_t)offset + 8 + *length <= b->length ? b->body + offset + 8 : NULL;
++}
++
++static uint32_t offsetForKey(const Bookmark *b, uint32_t key)
++{
++    uint32_t table = b->table;
++    for (int tables = 0; table && tables < 16; tables++)
++    {
++        if (get32(b, table + 4) != 0xfffffffe)
++            return 0;
++        uint32_t count = get32(b, (uint64_t)table + 16);
++        for (uint32_t i = 0; i < count && (uint64_t)table + 20 + 12ull * i + 12 <= b->length; i++)
++            if (get32(b, table + 20 + 12 * i) == key)
++                return get32(b, table + 24 + 12 * i);
++        table = get32(b, (uint64_t)table + 12);
++    }
++    return 0;
++}
++
++static Boolean getStringAt(const Bookmark *b, uint32_t offset, char *out, size_t size)
++{
++    uint32_t type, length;
++    const uint8_t *bytes = itemAt(b, offset, &type, &length);
++    if (!bytes || type != kItemString || length >= size || memchr(bytes, 0, length))
++        return false;
++    memcpy(out, bytes, length);
++    out[length] = 0;
++    return true;
++}
++
++static uint64_t getNumberAt(const Bookmark *b, uint32_t offset)
++{
++    uint32_t type, length;
++    const uint8_t *bytes = itemAt(b, offset, &type, &length);
++    uint64_t value = 0;
++    if (bytes && (type & 0xff00) == 0x0300 && length <= 8)
++        memcpy(&value, bytes, length);
++    return CFSwapInt64LittleToHost(value);
++}
++
++// Looks for a moved file by its number, near where it was.
++static Boolean findFile(const char *directory, uint64_t file, dev_t device, int depth, int *budget, char *out)
++{
++    DIR *listing = opendir(directory);
++    if (!listing)
++        return false;
++    Boolean found = false;
++    struct dirent *entry;
++    while (!found && (entry = readdir(listing)) && (*budget)-- > 0)
++    {
++        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
++            continue;
++        char path[PATH_MAX];
++        struct stat info;
++        if (snprintf(path, sizeof(path), "%s/%s", strcmp(directory, "/") ? directory : "", entry->d_name) >= (int)sizeof(path))
++            continue;
++        if (entry->d_ino == file && lstat(path, &info) == 0 && info.st_ino == file && info.st_dev == device)
++        {
++            strlcpy(out, path, PATH_MAX);
++            found = true;
++        }
++        else if (depth && entry->d_type == DT_DIR)
++            found = findFile(path, file, device, depth - 1, budget, out);
++    }
++    closedir(listing);
++    return found;
++}
++
++static Boolean resolvePath(const Bookmark *b, CFURLRef relativeTo, char *path, Boolean *stale)
++{
++    uint32_t type, length;
++    char piece[PATH_MAX];
++    struct stat info;
++    *stale = false;
++
++    // The volume may be mounted somewhere else than it was.
++    const uint8_t *names = itemAt(b, offsetForKey(b, kKeyPath), &type, &length);
++    if (!names || type != kItemArray)
++        return false;
++    path[0] = 0;
++    uint32_t namesAt = (uint32_t)(names - b->body), count = length / 4;
++    for (uint32_t i = 0; i < count; i++)
++    {
++        if (!getStringAt(b, get32(b, namesAt + 4 * i), piece, sizeof(piece)) || strchr(piece, '/') || !strcmp(piece, ".."))
++            return false;
++        if (strlcat(path, "/", PATH_MAX) >= PATH_MAX || strlcat(path, piece, PATH_MAX) >= PATH_MAX)
++            return false;
++    }
++    if (!count)
++        strcpy(path, "/");
++    uint64_t file = 0;
++    const uint8_t *ids = itemAt(b, offsetForKey(b, kKeyFileIDs), &type, &length);
++    if (ids && type == kItemArray && length / 4 == count && count)
++        file = getNumberAt(b, get32(b, (uint32_t)(ids - b->body) + 4 * (count - 1)));
++
++    if (lstat(path, &info) == 0)
++    {
++        *stale = file && info.st_ino != file;
++        return true;
++    }
++
++    // Base and item may have moved together.
++    Item base;
++    if (relativeTo && itemInit(&base, relativeTo) && itemStat(&base) && getStringAt(b, offsetForKey(b, kKeyRelativePath), piece, sizeof(piece)))
++    {
++        char joined[PATH_MAX * 2], resolved[PATH_MAX];
++        if (!S_ISDIR(base.info.st_mode))
++        {
++            char *slash = strrchr(base.path, '/');
++            slash[slash == base.path] = 0;
++        }
++        snprintf(joined, sizeof(joined), "%s/%s", base.path, piece);
++        if (lstat(joined, &info) == 0 && realpath(joined, resolved))
++        {
++            strlcpy(path, resolved, PATH_MAX);
++            *stale = true;
++            return true;
++        }
++    }
++
++    // Renamed, or moved to a place near the nearest directory still there
++    if (!file)
++        return false;
++    char directory[PATH_MAX];
++    strlcpy(directory, path, sizeof(directory));
++    for (int up = 0; up < 3; up++)
++    {
++        char *slash = strrchr(directory, '/');
++        if (!slash || slash == directory)
++            break;
++        *slash = 0;
++        if (stat(directory, &info))
++            continue;
++        int budget = 20000;
++        char found[PATH_MAX];
++        if (findFile(directory, file, info.st_dev, up, &budget, found))
++        {
++            strlcpy(path, found, PATH_MAX);
++            *stale = true;
++            return true;
++        }
++    }
++    return false;
++}
++
++static CFDictionaryRef copyStoredProperties(const Bookmark *b)
++{
++    uint32_t type, length;
++    const uint8_t *bytes = itemAt(b, offsetForKey(b, kKeyProperties), &type, &length);
++    if (!bytes || type != kItemData)
++        return NULL;
++    CFDataRef data = CFDataCreate(kCFAllocatorSystemDefault, bytes, length);
++    CFTypeRef values = CFPropertyListCreateWithData(kCFAllocatorSystemDefault, data, kCFPropertyListImmutable, NULL, NULL);
++    CFRelease(data);
++    if (values && CFGetTypeID(values) != CFDictionaryGetTypeID())
++    {
++        CFRelease(values);
++        values = NULL;
++    }
++    return values;
++}
++
++CFURLRef CFURLCreateByResolvingBookmarkData(CFAllocatorRef allocator, CFDataRef data, CFURLBookmarkResolutionOptions options, CFURLRef relativeTo, CFArrayRef properties, Boolean *isStale, CFErrorRef *error)
++{
++    if (error)
++        *error = NULL;
++    if (isStale)
++        *isStale = false;
++    Bookmark bookmark;
++    if (!data || !openBookmark(&bookmark, CFDataGetBytePtr(data), CFDataGetLength(data)))
++    {
++        setError(error, kFileReadCorrupt, NULL, 0);
++        return NULL;
++    }
++    char path[PATH_MAX];
++    Boolean stale;
++    if (!resolvePath(&bookmark, relativeTo, path, &stale))
++    {
++        setError(error, kFileNoSuchFile, NULL, ENOENT);
++        return NULL;
++    }
++    struct stat info;
++    CFURLRef url = CFURLCreateFromFileSystemRepresentation(allocator, (UInt8 *)path, strlen(path), lstat(path, &info) == 0 && S_ISDIR(info.st_mode));
++    if (isStale)
++        *isStale = stale;
++    if (url && properties)
++    {
++        CFDictionaryRef values = CFURLCopyResourcePropertiesForKeys(url, properties, NULL);
++        if (values)
++            CFRelease(values);
++    }
++    return url;
++}
++
++CFDictionaryRef CFURLCreateResourcePropertiesForKeysFromBookmarkData(CFAllocatorRef allocator, CFArrayRef keys, CFDataRef data)
++{
++    Bookmark bookmark;
++    if (!data || !openBookmark(&bookmark, CFDataGetBytePtr(data), CFDataGetLength(data)))
++        return NULL;
++    CFMutableDictionaryRef values = CFDictionaryCreateMutable(allocator, 0, &kCFCopyStringDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    CFDictionaryRef stored = copyStoredProperties(&bookmark);
++
++    // The path and the names are always there.
++    uint32_t type, length;
++    char path[PATH_MAX] = "", piece[PATH_MAX] = "/";
++    const uint8_t *names = itemAt(&bookmark, offsetForKey(&bookmark, kKeyPath), &type, &length);
++    for (uint32_t i = 0; names && type == kItemArray && i < length / 4; i++)
++        if (getStringAt(&bookmark, get32(&bookmark, (uint32_t)(names - bookmark.body) + 4 * i), piece, sizeof(piece)))
++        {
++            strlcat(path, "/", sizeof(path));
++            strlcat(path, piece, sizeof(path));
++        }
++    for (CFIndex i = 0; i < CFArrayGetCount(keys); i++)
++    {
++        CFStringRef key = CFArrayGetValueAtIndex(keys, i);
++        CFTypeRef value = stored ? CFDictionaryGetValue(stored, key) : NULL;
++        char text[PATH_MAX];
++        if (value)
++            CFRetain(value);
++        else if (IS(kCFURLPathKey))
++            value = string(path[0] ? path : "/");
++        else if (IS(kCFURLNameKey))
++            value = string(piece);
++        else if (IS(kCFURLVolumeNameKey) && getStringAt(&bookmark, offsetForKey(&bookmark, kKeyVolumeName), text, sizeof(text)))
++            value = string(text);
++        else if (IS(kCFURLVolumeURLKey) && getStringAt(&bookmark, offsetForKey(&bookmark, kKeyVolumePath), text, sizeof(text)))
++            value = directoryURL(text);
++        if (value)
++        {
++            CFDictionarySetValue(values, key, value);
++            CFRelease(value);
++        }
++    }
++    if (stored)
++        CFRelease(stored);
++    return values;
++}
++
++CFTypeRef CFURLCreateResourcePropertyForKeyFromBookmarkData(CFAllocatorRef allocator, CFStringRef key, CFDataRef data)
++{
++    CFArrayRef keys = CFArrayCreate(kCFAllocatorSystemDefault, (const void **)&key, 1, &kCFTypeArrayCallBacks);
++    CFDictionaryRef values = CFURLCreateResourcePropertiesForKeysFromBookmarkData(allocator, keys, data);
++    CFRelease(keys);
++    CFTypeRef value = values ? CFDictionaryGetValue(values, key) : NULL;
++    if (value)
++        CFRetain(value);
++    if (values)
++        CFRelease(values);
++    return value;
++}
++
++// An alias file is the bookmark data itself.
++CFDataRef CFURLCreateBookmarkDataFromFile(CFAllocatorRef allocator, CFURLRef url, CFErrorRef *error)
++{
++    if (error)
++        *error = NULL;
++    char path[PATH_MAX];
++    if (!_CFURLIsFileURL(url) || !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)))
++    {
++        setError(error, kFileReadUnsupportedScheme, url, 0);
++        return NULL;
++    }
++    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
++    struct stat info;
++    if (fd < 0 || fstat(fd, &info))
++    {
++        setReadError(error, url, errno);
++        if (fd >= 0)
++            close(fd);
++        return NULL;
++    }
++    CFMutableDataRef data = NULL;
++    char magic[4];
++    // Alias files are small; do not read a sample library to find out.
++    if (S_ISREG(info.st_mode) && info.st_size <= 1 << 24 && pread(fd, magic, 4, 0) == 4 && !memcmp(magic, "book", 4))
++    {
++        data = CFDataCreateMutable(allocator, 0);
++        CFDataSetLength(data, info.st_size);
++        Bookmark bookmark;
++        if (pread(fd, CFDataGetMutableBytePtr(data), info.st_size, 0) != info.st_size || !openBookmark(&bookmark, CFDataGetBytePtr(data), info.st_size))
++        {
++            CFRelease(data);
++            data = NULL;
++        }
++    }
++    close(fd);
++    if (!data)
++        setError(error, kFileReadCorrupt, url, 0);
++    return data;
++}
++
++Boolean CFURLWriteBookmarkDataToFile(CFDataRef data, CFURLRef url, CFURLBookmarkFileCreationOptions options, CFErrorRef *error)
++{
++    if (error)
++        *error = NULL;
++    Bookmark bookmark;
++    if (!data || !openBookmark(&bookmark, CFDataGetBytePtr(data), CFDataGetLength(data)) ||
++        !(getNumberAt(&bookmark, offsetForKey(&bookmark, kKeyOptions)) & kCFURLBookmarkCreationSuitableForBookmarkFile))
++    {
++        setError(error, kFileWriteUnknown, url, EINVAL);
++        return false;
++    }
++    char path[PATH_MAX], temporary[PATH_MAX];
++    if (!_CFURLIsFileURL(url) || !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)))
++    {
++        setError(error, kFileWriteUnsupportedScheme, url, 0);
++        return false;
++    }
++    snprintf(temporary, sizeof(temporary), "%s.XXXXXX", path);
++    int fd = mkstemp(temporary);
++    if (fd < 0)
++    {
++        setWriteError(error, url, errno);
++        return false;
++    }
++    Boolean ok = write(fd, CFDataGetBytePtr(data), CFDataGetLength(data)) == CFDataGetLength(data) && fchmod(fd, 0644) == 0;
++    ok = close(fd) == 0 && ok && rename(temporary, path) == 0;
++    if (!ok)
++    {
++        setWriteError(error, url, errno);
++        unlink(temporary);
++    }
++    return ok;
++}
++
++/* The scope matters to sandboxed processes only: without a sandbox a file
++ * that can be reached is already accessible. */
++Boolean CFURLStartAccessingSecurityScopedResource(CFURLRef url)
++{
++    return _CFURLIsFileURL(url);
++}
++
++void CFURLStopAccessingSecurityScopedResource(CFURLRef url)
++{
++}
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5ef51d9..5075db7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -101,6 +101,7 @@ set(cf_c_sources
+ 	CFURLAccess.c
+ 	CFURL.c
+ 	CFURLConstants.c
++	CFURLResource.c
+ 	CFUserNotification.c
+ 	CFUtilities.c
+ 	CFUUID.c
+diff --git a/CoreFoundation_Prefix.h b/CoreFoundation_Prefix.h
+index 1cb9bd9..3504b1d 100644
+--- a/CoreFoundation_Prefix.h
++++ b/CoreFoundation_Prefix.h
+@@ -482,6 +482,7 @@ CF_INLINE int auto_zone_set_write_barrier(void *zone, const void *dest, const vo
+ CF_INLINE void objc_assertRegisteredThreadWithCollector(void) {}
+ CF_INLINE void objc_registerThreadWithCollector(void) {}
+ 
++#if !__has_feature(objc_arc)
+ CF_INLINE uintptr_t _object_getExternalHash(id obj) {
+     return (uintptr_t)obj;
+ }
+@@ -522,6 +523,7 @@ CF_INLINE id objc_read_weak(id *location)
+ 
+ CF_INLINE id objc_assign_weak(id value, id *location) 
+ { return (*location = value); }
++#endif
+ 
+ 
+ CF_INLINE void objc_finalizeOnMainThread(Class cls) { }
+diff --git a/NSArray.m b/NSArray.m
+index 30ac9df..b52f035 100644
+--- a/NSArray.m
++++ b/NSArray.m
+@@ -382,10 +382,11 @@ CF_PRIVATE
+         return;
+     }
+     obj = [obj retain];
+-    NSUInteger idx = [self indexOfObject:obj inRange:range];
+-    if (idx != NSNotFound)
++    for (NSUInteger idx = NSMaxRange(range); idx-- > range.location;)
+     {
+-        [self removeObjectAtIndex:idx];
++        id each = [self objectAtIndex:idx];
++        if (each == obj || [each isEqual:obj])
++            [self removeObjectAtIndex:idx];
+     }
+     [obj release];
+ }
+@@ -409,6 +410,7 @@ CF_PRIVATE
+     while (idx != NSNotFound)
+     {
+         [self removeObjectAtIndex:idx];
++        range.length--;
+         idx = [self indexOfObjectIdenticalTo:obj inRange:range];
+     }
+     [obj release];
+@@ -464,7 +466,10 @@ CF_PRIVATE
+ 
+ - (void)removeObjectsInRange:(NSRange)range
+ {
+-    for (NSInteger idx = NSMaxRange(range) - 1; idx >= range.location; idx--)
++    NSUInteger count = [self count];
++    if (range.location > count || range.length > count - range.location)
++        [NSException raise:NSRangeException format:@"range {%lu, %lu} extends beyond bounds (%lu)", (unsigned long)range.location, (unsigned long)range.length, (unsigned long)count];
++    for (NSUInteger idx = NSMaxRange(range); idx-- > range.location;)
+     {
+         [self removeObjectAtIndex:idx];
+     }
+@@ -1881,7 +1886,7 @@ SINGLETON_RR()
+ {
+     if (_CFArrayIsMutable((CFArrayRef)self))
+     {
+-        if (index > CFArrayGetCount((CFArrayRef)self))
++        if (index >= CFArrayGetCount((CFArrayRef)self))
+         {
+             [NSException raise:NSRangeException format:@"%d is out of bounds of array", index];
+         }
+@@ -1954,6 +1959,10 @@ SINGLETON_RR()
+             CFArrayRemoveValueAtIndex((CFMutableArrayRef)self, count - 1);
+         }
+     }
++    else
++    {
++        NSInvalidMutation();
++    }
+ }
+ 
+ - (void)removeAllObjects
+@@ -1972,6 +1981,8 @@ SINGLETON_RR()
+ {
+     if (_CFArrayIsMutable((CFArrayRef)self))
+     {
++        if (object == nil)
++            [NSException raise:NSInvalidArgumentException format:@"Attempt to insert nil object at index %lu", (unsigned long)[self count]];
+         CFArrayAppendValue((CFMutableArrayRef)self, (const void *)object);
+     }
+     else
+diff --git a/NSCalendar.m b/NSCalendar.m
+index 24ea539..68c118f 100644
+--- a/NSCalendar.m
++++ b/NSCalendar.m
+@@ -7,34 +7,76 @@
+ 
+ #import <Foundation/NSTimeZone.h>
+ #import <Foundation/NSLocale.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSString.h>
+ #import "NSCalendarInternal.h"
+ #import "NSObjectInternal.h"
+ 
++extern CFCalendarRef _CFCalendarCreateCopy(CFAllocatorRef allocator, CFCalendarRef calendar);
+ extern void CFCalendarSetGregorianStartDate(CFCalendarRef calendar, CFDateRef date);
+ extern CFDateRef CFCalendarCopyGregorianStartDate(CFCalendarRef calendar);
+ extern Boolean _CFCalendarDecomposeAbsoluteTimeV(CFCalendarRef calendar, CFAbsoluteTime at, const char *componentDesc, int **componentVector, int count);
+ extern Boolean _CFCalendarGetComponentDifferenceV(CFCalendarRef calendar, CFAbsoluteTime startingAT, CFAbsoluteTime resultAT, CFOptionFlags options, const char *componentDesc, int **vector, int count);
+ 
+-const NSCalendarIdentifier NSCalendarIdentifierGregorian = @"NSCalendarIdentifierGregorian";
+-const NSCalendarIdentifier NSCalendarIdentifierISO8601 = @"NSCalendarIdentifierISO8601";
+-const NSCalendarIdentifier NSCalendarIdentifierBuddhist = @"NSCalendarIdentifierBuddhist";
+-const NSCalendarIdentifier NSCalendarIdentifierChinese = @"NSCalendarIdentifierChinese";
+-const NSCalendarIdentifier NSCalendarIdentifierCoptic = @"NSCalendarIdentifierCoptic";
+-const NSCalendarIdentifier NSCalendarIdentifierEthiopicAmeteAlem = @"NSCalendarIdentifierEthiopicAmeteAlem";
+-const NSCalendarIdentifier NSCalendarIdentifierEthiopicAmeteMihret = @"NSCalendarIdentifierEthiopicAmeteMihret";
+-const NSCalendarIdentifier NSCalendarIdentifierHebrew = @"NSCalendarIdentifierHebrew";
+-const NSCalendarIdentifier NSCalendarIdentifierIndian = @"NSCalendarIdentifierIndian";
+-const NSCalendarIdentifier NSCalendarIdentifierIslamic = @"NSCalendarIdentifierIslamic";
+-const NSCalendarIdentifier NSCalendarIdentifierIslamicCivil = @"NSCalendarIdentifierIslamicCivil";
+-const NSCalendarIdentifier NSCalendarIdentifierIslamicTabular = @"NSCalendarIdentifierIslamicTabular";
+-const NSCalendarIdentifier NSCalendarIdentifierIslamicUmmAlQura = @"NSCalendarIdentifierIslamicUmmAlQura";
+-const NSCalendarIdentifier NSCalendarIdentifierJapanese = @"NSCalendarIdentifierJapanese";
+-const NSCalendarIdentifier NSCalendarIdentifierPersian = @"NSCalendarIdentifierPersian";
+-const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina = @"NSCalendarIdentifierRepublicOfChina";
++const NSCalendarIdentifier NSCalendarIdentifierGregorian = @"gregorian";
++const NSCalendarIdentifier NSCalendarIdentifierISO8601 = @"iso8601";
++const NSCalendarIdentifier NSCalendarIdentifierBuddhist = @"buddhist";
++const NSCalendarIdentifier NSCalendarIdentifierChinese = @"chinese";
++const NSCalendarIdentifier NSCalendarIdentifierCoptic = @"coptic";
++const NSCalendarIdentifier NSCalendarIdentifierEthiopicAmeteAlem = @"ethiopic-amete-alem";
++const NSCalendarIdentifier NSCalendarIdentifierEthiopicAmeteMihret = @"ethiopic";
++const NSCalendarIdentifier NSCalendarIdentifierHebrew = @"hebrew";
++const NSCalendarIdentifier NSCalendarIdentifierIndian = @"indian";
++const NSCalendarIdentifier NSCalendarIdentifierIslamic = @"islamic";
++const NSCalendarIdentifier NSCalendarIdentifierIslamicCivil = @"islamic-civil";
++const NSCalendarIdentifier NSCalendarIdentifierIslamicTabular = @"islamic-tbla";
++const NSCalendarIdentifier NSCalendarIdentifierIslamicUmmAlQura = @"islamic-umalqura";
++const NSCalendarIdentifier NSCalendarIdentifierJapanese = @"japanese";
++const NSCalendarIdentifier NSCalendarIdentifierPersian = @"persian";
++const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina = @"roc";
+ 
+ 
+ @implementation NSCalendar
+ 
+++ (BOOL)supportsSecureCoding
++{
++    return YES;
++}
++
++- (id)initWithCoder:(NSCoder *)coder
++{
++    NSString *identifier = [coder decodeObjectOfClass:objc_getClass("NSString") forKey:@"NS.identifier"];
++    [self release];
++    if (!identifier)
++        return nil;
++    self = [[NSCalendar alloc] initWithCalendarIdentifier:identifier];
++    NSTimeZone *zone = [coder decodeObjectOfClass:[NSTimeZone class] forKey:@"NS.timezone"];
++    NSLocale *locale = [coder decodeObjectOfClass:[NSLocale class] forKey:@"NS.locale"];
++    if (locale)
++        [self setLocale:locale];
++    if (zone)
++        [self setTimeZone:zone];
++    if ([coder containsValueForKey:@"NS.firstwkdy"])
++        [self setFirstWeekday:[coder decodeIntegerForKey:@"NS.firstwkdy"]];
++    if ([coder containsValueForKey:@"NS.mindays"])
++        [self setMinimumDaysInFirstWeek:[coder decodeIntegerForKey:@"NS.mindays"]];
++    return self;
++}
++
++- (void)encodeWithCoder:(NSCoder *)coder
++{
++    [coder encodeObject:[self calendarIdentifier] forKey:@"NS.identifier"];
++    [coder encodeObject:[self timeZone] forKey:@"NS.timezone"];
++    [coder encodeObject:[self locale] forKey:@"NS.locale"];
++    [coder encodeInteger:[self firstWeekday] forKey:@"NS.firstwkdy"];
++    [coder encodeInteger:[self minimumDaysInFirstWeek] forKey:@"NS.mindays"];
++}
++
++- (Class)classForCoder
++{
++    return [NSCalendar class];
++}
++
+ + (id)allocWithZone:(NSZone *)zone
+ {
+     if (self == [NSCalendar class])
+@@ -78,409 +120,227 @@ const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina = @"NSCalendarIde
+     return NO;
+ }
+ 
+-#define MAX_COMPS 17
++// The units ICU works with, from the largest to the smallest. Quarters and
++// nanoseconds are handled apart.
++static const struct {
++    NSUInteger unit;
++    char symbol;
++} calendarFields[] = {
++    { NSCalendarUnitEra, 'G' },
++    { NSCalendarUnitYear, 'y' },
++    { NSCalendarUnitYearForWeekOfYear, 'Y' },
++    { NSCalendarUnitMonth, 'M' },
++    { NSCalendarUnitWeekOfYear, 'w' },
++    { NSCalendarUnitWeekOfMonth, 'W' },
++    { NSCalendarUnitWeekdayOrdinal, 'F' },
++    { NSCalendarUnitWeekday, 'E' },
++    { NSCalendarUnitDay, 'd' },
++    { NSCalendarUnitHour, 'H' },
++    { NSCalendarUnitMinute, 'm' },
++    { NSCalendarUnitSecond, 's' },
++};
++#define FIELD_COUNT 12
++
++typedef struct {
++    int values[FIELD_COUNT];
++    int *pointers[FIELD_COUNT];
++    char format[FIELD_COUNT + 1];
++    NSUInteger units[FIELD_COUNT];
++    int count;
++} ComponentVector;
++
++static void vectorForUnits(ComponentVector *vector, NSUInteger units)
++{
++    vector->count = 0;
++    if (units & kCFCalendarUnitWeek)
++        units |= NSCalendarUnitWeekOfYear;
++    if (units & NSCalendarUnitQuarter)
++        units |= NSCalendarUnitMonth;
++    for (int i = 0; i < FIELD_COUNT; i++)
++        if (units & calendarFields[i].unit)
++        {
++            vector->pointers[vector->count] = &vector->values[vector->count];
++            vector->units[vector->count] = calendarFields[i].unit;
++            vector->format[vector->count++] = calendarFields[i].symbol;
++        }
++    vector->format[vector->count] = 0;
++}
+ 
+-static int makeCFCalendarComponentVector(NSDateComponents *comps, int *componentVector, char *format)
++static void vectorForComponents(ComponentVector *vector, NSDateComponents *comps)
+ {
+-    NSInteger era = [comps era];
+-    NSInteger year = [comps year];
+-    NSInteger month = [comps month];
+-    NSInteger day = [comps day];
+-    NSInteger hour = [comps hour];
+-    NSInteger minute = [comps minute];
+-    NSInteger second = [comps second];
+-    NSInteger nanosecond = [comps nanosecond];
+-    NSInteger weekOfYear = [comps weekOfYear];
+-    NSInteger weekOfMonth = [comps weekOfMonth];
+-    NSInteger yearForWeekOfYear = [comps yearForWeekOfYear];
+-    NSInteger weekday = [comps weekday];
+-    NSInteger weekdayOrdinal = [comps weekdayOrdinal];
+-
+-    int count = 0;
+-    if (era != INT_MAX)
+-    {
+-        componentVector[count] = era;
+-        format[count++] = 'G';
+-    }
+-    if (year != INT_MAX)
+-    {
+-        componentVector[count] = year;
+-        format[count++] = 'y';
+-    }
+-    if (month != INT_MAX)
+-    {
+-        componentVector[count] = month;
+-        format[count++] = 'M';
+-    }
+-    if (day != INT_MAX)
+-    {
+-        componentVector[count] = day;
+-        format[count++] = 'd';
+-    }
+-    if (hour != INT_MAX)
+-    {
+-        componentVector[count] = hour;
+-        format[count++] = 'H';
+-    }
+-    if (minute != INT_MAX)
+-    {
+-        componentVector[count] = minute;
+-        format[count++] = 'm';
+-    }
+-    if (second != INT_MAX)
+-    {
+-        componentVector[count] = second;
+-        format[count++] = 's';
+-    }
+-    if (nanosecond != INT_MAX)
+-    {
+-        componentVector[count] = nanosecond / NSEC_PER_MSEC;
+-        format[count++] = 'S';
+-    }
+-    if (weekOfYear != INT_MAX)
+-    {
+-        componentVector[count] = weekOfYear;
+-        format[count++] = 'w';
+-    }
+-    if (weekOfMonth != INT_MAX)
+-    {
+-        componentVector[count] = weekOfMonth;
+-        format[count++] = 'W';
+-    }
+-    if (yearForWeekOfYear != INT_MAX)
+-    {
+-        componentVector[count] = yearForWeekOfYear;
+-        format[count++] = 'Y';
+-    }
+-    if (weekday != INT_MAX)
+-    {
+-        componentVector[count] = weekday;
+-        format[count++] = 'E';
+-    }
+-    if (weekdayOrdinal != INT_MAX)
++    vector->count = 0;
++    for (int i = 0; i < FIELD_COUNT; i++)
+     {
+-        componentVector[count] = weekdayOrdinal;
+-        format[count++] = 'F';
++        NSInteger value = [comps valueForComponent:calendarFields[i].unit];
++        if (value == NSUndefinedDateComponent && calendarFields[i].unit == NSCalendarUnitWeekOfYear)
++            value = [comps week];
++        if (value == NSUndefinedDateComponent)
++            continue;
++        vector->values[vector->count] = (int)value;
++        vector->units[vector->count] = calendarFields[i].unit;
++        vector->format[vector->count++] = calendarFields[i].symbol;
+     }
+-
+-    format[count] = '\0';
+-
+-    return count;
++    vector->format[vector->count] = 0;
+ }
+ 
+-static int makeCFCalendarComponentsVector(NSUInteger unitFlags, int *componentVector, int **v, char *format)
++// ICU knows milliseconds only, so what is below a second stays out of it.
++static CFAbsoluteTime splitTime(NSDate *date, double *nanoseconds)
+ {
+-    /*
+-        TODO: figure out how these are populated
+-        NSCalendarUnitQuarter
+-
+-        G UCAL_ERA NSCalendarUnitEra
+-        y UCAL_YEAR NSCalendarUnitYear
+-        M UCAL_MONTH NSCalendarUnitMonth
+-        d UCAL_DAY_OF_MONTH NSCalendarUnitDay
+-        h UCAL_HOUR 
+-        H UCAL_HOUR_OF_DAY NSCalendarUnitHour
+-        m UCAL_MINUTE NSCalendarUnitMinute
+-        s UCAL_SECOND NSCalendarUnitSecond
+-        S UCAL_MILLISECOND (NSCalendarUnitNanosecond with conversion)
+-        w UCAL_WEEK_OF_YEAR NSCalendarUnitWeekOfYear
+-        W UCAL_WEEK_OF_MONTH NSCalendarUnitWeekOfMonth
+-        Y UCAL_YEAR_WOY NSCalendarUnitYearForWeekOfYear
+-        E UCAL_DAY_OF_WEEK NSCalendarUnitWeekday
+-        D UCAL_DAY_OF_YEAR
+-        F UCAL_DAY_OF_WEEK_IN_MONTH NSCalendarUnitWeekdayOrdinal
+-        a UCAL_AM_PM
+-        g UCAL_JULIAN_DAY
+-    */
+-
+-    int count = 0;
+-
+-    if ((unitFlags & NSCalendarUnitEra) != 0)
+-    {
+-        format[count++] = 'G';
+-    }
+-    if ((unitFlags & NSCalendarUnitYear) != 0)
+-    {
+-        format[count++] = 'y';
+-    }
+-    if ((unitFlags & NSCalendarUnitMonth) != 0 ||
+-        (unitFlags & NSCalendarUnitQuarter) != 0)
+-    {
+-        format[count++] = 'M';
+-    }
+-    if ((unitFlags & NSCalendarUnitDay) != 0)
+-    {
+-        format[count++] = 'd';
+-    }
+-    if ((unitFlags & NSCalendarUnitHour) != 0)
+-    {
+-        format[count++] = 'H';
+-    }
+-    if ((unitFlags & NSCalendarUnitMinute) != 0)
+-    {
+-        format[count++] = 'm';
+-    }
+-    if ((unitFlags & NSCalendarUnitSecond) != 0)
+-    {
+-        format[count++] = 's';
+-    }
+-    if ((unitFlags & NSCalendarUnitNanosecond) != 0)
+-    {
+-        format[count++] = 'S';
+-    }
+-    if ((unitFlags & NSCalendarUnitWeekOfYear) != 0)
+-    {
+-        format[count++] = 'w';
+-    }
+-    if ((unitFlags & NSCalendarUnitWeekOfMonth) != 0)
+-    {
+-        format[count++] = 'W';
+-    }
+-    if ((unitFlags & NSCalendarUnitYearForWeekOfYear) != 0)
+-    {
+-        format[count++] = 'Y';
+-    }
+-    if ((unitFlags & NSCalendarUnitWeekday) != 0)
+-    {
+-        format[count++] = 'E';
+-    }
+-    if ((unitFlags & NSCalendarUnitWeekdayOrdinal) != 0)
+-    {
+-        format[count++] = 'F';
+-    }
+-
+-    format[count] = '\0'; // ensure terminator since _CFCalendarDecomposeAbsoluteTimeV iterates on the formatter
+-
+-    for (NSUInteger idx = 0; idx < MAX_COMPS; idx++)
+-    {
+-        v[idx] = &componentVector[idx];
+-    }
+-
+-    return count;
++    CFAbsoluteTime at = [date timeIntervalSinceReferenceDate], whole = floor(at);
++    *nanoseconds = round((at - whole) * NSEC_PER_SEC);
++    return whole;
+ }
+ 
+-static NSDateComponents *componentsFromVector(NSCalendar *self, NSUInteger unitFlags, int *componentVector)
++static NSDate *joinTime(CFAbsoluteTime at, double nanoseconds)
+ {
+-    NSDateComponents *comps = [[NSDateComponents alloc] init];
+-    NSUInteger count = 0;
+-    if ((unitFlags & NSCalendarUnitEra) != 0)
+-    {
+-        [comps setEra:componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitYear) != 0)
+-    {
+-        [comps setYear:componentVector[count++]];
+-    }
+-    int month = -1;
+-    if ((unitFlags & NSCalendarUnitMonth) != 0 ||
+-        (unitFlags & NSCalendarUnitQuarter) != 0)
+-    {
+-        month = componentVector[count++];
+-        if ((unitFlags & NSCalendarUnitMonth) != 0)
+-        {
+-            [comps setMonth:month];
+-        }
+-    }
+-    if ((unitFlags & NSCalendarUnitDay) != 0)
+-    {
+-        [comps setDay:componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitQuarter) != 0)
+-    {
+-/*
+-US Locale Fiscal Quarters:
+-1st quarter: 1 October 2013 – 31 December 2013
+-2nd quarter: 1 January 2014 – 31 March 2014
+-3rd quarter: 1 April 2014 – 30 June 2014
+-4th quarter: 1 July 2014 – 30 September 2014
+-*/
+-        enum {
+-            january = 1,
+-            february,
+-            march,
+-            april,
+-            may,
+-            june,
+-            july,
+-            august,
+-            september,
+-            october,
+-            november,
+-            december,
+-        };
+-        int quarter = -1;
+-        if (october <= month && month <= december)
+-        {
+-            quarter = 0;
+-        }
+-        else if (january <= month && month <= march)
+-        {
+-            quarter = 1;
+-        }
+-        else if (april <= month && month <= june)
+-        {
+-            quarter = 2;
+-        }
+-        else /* if (july <= month && month <= september) */
+-        {
+-            quarter = 3;
+-        }
++    return [NSDate dateWithTimeIntervalSinceReferenceDate:at + nanoseconds / NSEC_PER_SEC];
++}
+ 
+-        if (quarter != -1)
+-        {
+-            [comps setQuarter:quarter];
+-        }
+-        else
+-        {
+-            DEBUG_BREAK();
+-        }
+-    }
+-    if ((unitFlags & NSCalendarUnitHour) != 0)
+-    {
+-        [comps setHour:componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitMinute) != 0)
+-    {
+-        [comps setMinute:componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitSecond) != 0)
+-    {
+-        [comps setSecond:componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitNanosecond) != 0)
+-    {
+-        [comps setNanosecond:NSEC_PER_MSEC * componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitWeekOfYear) != 0)
+-    {
+-        [comps setWeekOfYear:componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitWeekOfMonth) != 0)
+-    {
+-        [comps setWeekOfMonth:componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitYearForWeekOfYear) != 0)
+-    {
+-        [comps setYearForWeekOfYear:componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitWeekday) != 0)
+-    {
+-        [comps setWeekday:componentVector[count++]];
+-    }
+-    if ((unitFlags & NSCalendarUnitWeekdayOrdinal) != 0)
++static NSDateComponents *componentsFromVector(NSCalendar *self, NSUInteger units, const ComponentVector *vector)
++{
++    NSDateComponents *comps = [[[NSDateComponents alloc] init] autorelease];
++    for (int i = 0; i < vector->count; i++)
+     {
+-        [comps setWeekdayOrdinal:componentVector[count++]];
++        if (units & vector->units[i])
++            [comps setValue:vector->values[i] forComponent:vector->units[i]];
++        if (vector->units[i] == NSCalendarUnitWeekOfYear && (units & kCFCalendarUnitWeek))
++            [comps setWeek:vector->values[i]];
+     }
+-    if ((unitFlags & NSCalendarUnitCalendar) != 0)
+-    {
++    if (units & NSCalendarUnitCalendar)
+         [comps setCalendar:self];
+-    }
+-    if ((unitFlags & NSCalendarUnitTimeZone) != 0)
+-    {
++    if (units & NSCalendarUnitTimeZone)
+         [comps setTimeZone:[self timeZone]];
+-    }
+-    return [comps autorelease];
++    return comps;
+ }
+ 
+-- (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)startingDate toDate:(NSDate *)resultDate options:(NSUInteger)opts
++- (NSDateComponents *)components:(NSUInteger)units fromDate:(NSDate *)start toDate:(NSDate *)end options:(NSUInteger)opts
+ {
+-    if (startingDate == nil)
+-    {
++    if (!start || !end)
+         return nil;
+-    }
+-
+-    if (resultDate == nil)
+-    {
++    double startNanoseconds, endNanoseconds;
++    CFAbsoluteTime from = splitTime(start, &startNanoseconds), to = splitTime(end, &endNanoseconds);
++    double nanoseconds = endNanoseconds - startNanoseconds;
++    // Let the seconds and the rest have the same sign.
++    if (nanoseconds < 0 && to > from)
++    {
++        nanoseconds += NSEC_PER_SEC;
++        to--;
++    }
++    else if (nanoseconds > 0 && to < from)
++    {
++        nanoseconds -= NSEC_PER_SEC;
++        to++;
++    }
++
++    ComponentVector vector;
++    vectorForUnits(&vector, units);
++    // Months stand in for quarters, unless both were asked for.
++    int quarters = 0;
++    if (units & NSCalendarUnitQuarter)
++    {
++        ComponentVector before;
++        vectorForUnits(&before, (units & (NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitYearForWeekOfYear)) | NSCalendarUnitMonth);
++        if (!_CFCalendarGetComponentDifferenceV((CFCalendarRef)self, from, to, opts, before.format, before.pointers, before.count))
++            return nil;
++        quarters = before.values[before.count - 1] / 3;
++        CFAbsoluteTime moved = from;
++        int whole = quarters * 3;
++        // Take the quarters out of the way of the smaller units.
++        _CFCalendarAddComponentsV((CFCalendarRef)self, &moved, 0, "M", &whole, 1);
++        from = moved;
++        vectorForUnits(&vector, units & ~NSCalendarUnitQuarter);
++    }
++    if (vector.count && !_CFCalendarGetComponentDifferenceV((CFCalendarRef)self, from, to, opts, vector.format, vector.pointers, vector.count))
+         return nil;
+-    }
+-
+-
+-    CFAbsoluteTime startingAT = [startingDate timeIntervalSinceReferenceDate];
+-    CFAbsoluteTime resultAT = [resultDate timeIntervalSinceReferenceDate];
+-
+-    char format[MAX_COMPS];
+-    int componentVector[MAX_COMPS];
+-    int *v[MAX_COMPS];
+-    int count = makeCFCalendarComponentsVector(unitFlags, componentVector, v, format);
+-
+-    if (!_CFCalendarGetComponentDifferenceV((CFCalendarRef)self, startingAT, resultAT, (CFOptionFlags)opts, format, v, count))
++    NSDateComponents *comps = componentsFromVector(self, units, &vector);
++    if (units & NSCalendarUnitQuarter)
++        [comps setQuarter:quarters];
++    if (units & NSCalendarUnitNanosecond)
+     {
+-        return nil;
++        if (!(units & NSCalendarUnitSecond))
++        {
++            CFAbsoluteTime reached = from;
++            if (vector.count)
++                _CFCalendarAddComponentsV((CFCalendarRef)self, &reached, opts, vector.format, vector.values, vector.count);
++            nanoseconds += (to - reached) * NSEC_PER_SEC;
++        }
++        [comps setNanosecond:nanoseconds];
+     }
+-
+-    return componentsFromVector(self, unitFlags, componentVector);
++    return comps;
+ }
+ 
+ - (NSDate *)dateByAddingComponents:(NSDateComponents *)comps toDate:(NSDate *)date options:(NSUInteger)opts
+ {
+-    if (comps == nil)
+-    {
++    if (!comps || !date)
+         return nil;
+-    }
+-    
+-    if (date == nil)
++    double nanoseconds;
++    CFAbsoluteTime at = splitTime(date, &nanoseconds);
++    if ([comps quarter] != NSUndefinedDateComponent)
+     {
+-        return nil;
++        int months = (int)[comps quarter] * 3;
++        if (!_CFCalendarAddComponentsV((CFCalendarRef)self, &at, opts, "M", &months, 1))
++            return nil;
+     }
+-
+-    CFAbsoluteTime absTime = [date timeIntervalSinceReferenceDate];
+-    char format[MAX_COMPS];
+-    int componentVector[MAX_COMPS];
+-
+-    int count = makeCFCalendarComponentVector(comps, componentVector, format);
+-
+-    // TODO handle "yMldHms" for day of week - also era, nanoseconds, etc.
+-    if (!_CFCalendarAddComponentsV((CFCalendarRef)self, &absTime, opts, format, componentVector, strlen(format)))
+-    {
++    ComponentVector vector;
++    vectorForComponents(&vector, comps);
++    if (vector.count && !_CFCalendarAddComponentsV((CFCalendarRef)self, &at, opts, vector.format, vector.values, vector.count))
+         return nil;
+-    }
+-    return [NSDate dateWithTimeIntervalSinceReferenceDate:absTime];
++    if ([comps nanosecond] != NSUndefinedDateComponent)
++        nanoseconds += [comps nanosecond];
++    return joinTime(at, nanoseconds);
+ }
+ 
+-- (NSDateComponents *)components:(NSUInteger)unitFlags fromDate:(NSDate *)date
++- (NSDateComponents *)components:(NSUInteger)units fromDate:(NSDate *)date
+ {
+-    if (date == nil)
+-    {
++    if (!date)
+         return nil;
+-    }
+-    
+-    CFAbsoluteTime at = [date timeIntervalSinceReferenceDate];
+-
+-    char format[MAX_COMPS];
+-    int componentVector[MAX_COMPS];
+-    int *v[MAX_COMPS];
+-    int count = makeCFCalendarComponentsVector(unitFlags, componentVector, v, format);
+-
+-    if (!_CFCalendarDecomposeAbsoluteTimeV((CFCalendarRef)self, at, format, v, count))
++    double nanoseconds;
++    CFAbsoluteTime at = splitTime(date, &nanoseconds);
++    if (nanoseconds >= NSEC_PER_SEC)
+     {
+-        return nil;
++        nanoseconds = 0;
++        at++;
+     }
+-
+-    return componentsFromVector(self, unitFlags, componentVector);
++    ComponentVector vector;
++    vectorForUnits(&vector, units);
++    if (!_CFCalendarDecomposeAbsoluteTimeV((CFCalendarRef)self, at, vector.format, vector.pointers, vector.count))
++        return nil;
++    NSDateComponents *comps = componentsFromVector(self, units, &vector);
++    if (units & NSCalendarUnitQuarter)
++        for (int i = 0; i < vector.count; i++)
++            if (vector.units[i] == NSCalendarUnitMonth)
++                [comps setQuarter:(vector.values[i] - 1) / 3 + 1];
++    if (units & NSCalendarUnitNanosecond)
++        [comps setNanosecond:nanoseconds];
++    return comps;
+ }
+ 
+-
+-
+ - (NSDate *)dateFromComponents:(NSDateComponents *)comps
+ {
+-    if (comps == nil)
+-    {
++    if (!comps)
+         return nil;
+-    }
+-
+-    char format[MAX_COMPS];
+-    int componentVector[MAX_COMPS];
+-
+-    int count = makeCFCalendarComponentVector(comps, componentVector, format);
+-
+-    CFAbsoluteTime absTime;
+-
+-    // TODO handle "yMldHms" for day of week
+-    if (!_CFCalendarComposeAbsoluteTimeV((CFCalendarRef)self, &absTime, format, componentVector, count))
+-    {
++    // Documented: a time zone of the components overrides the calendar's.
++    NSTimeZone *zone = [comps timeZone];
++    if (zone && ![zone isEqual:[self timeZone]])
++    {
++        NSCalendar *calendar = [[self copy] autorelease];
++        [calendar setTimeZone:zone];
++        NSDateComponents *plain = [[comps copy] autorelease];
++        [plain setTimeZone:nil];
++        return [calendar dateFromComponents:plain];
++    }
++    ComponentVector vector;
++    vectorForComponents(&vector, comps);
++    if ([comps quarter] != NSUndefinedDateComponent && [comps month] == NSUndefinedDateComponent)
++    {
++        vector.format[vector.count] = 'M';
++        vector.values[vector.count++] = (int)([comps quarter] - 1) * 3 + 1;
++        vector.format[vector.count] = 0;
++    }
++    CFAbsoluteTime at;
++    if (!_CFCalendarComposeAbsoluteTimeV((CFCalendarRef)self, &at, vector.format, vector.values, vector.count))
+         return nil;
+-    }
+-    return [NSDate dateWithTimeIntervalSinceReferenceDate:absTime];
++    return joinTime(at, [comps nanosecond] == NSUndefinedDateComponent ? 0 : [comps nanosecond]);
+ }
+ 
+ - (BOOL)rangeOfUnit:(NSCalendarUnit)unit startDate:(NSDate **)datep interval:(NSTimeInterval *)tip forDate:(NSDate *)date
+@@ -525,7 +385,7 @@ US Locale Fiscal Quarters:
+ 
+ - (void)setGregorianStartDate:(NSDate *)date
+ {
+-    CFCalendarSetGregorianStartDate((CFCalendarRef)self, (CFDateRef)self);
++    CFCalendarSetGregorianStartDate((CFCalendarRef)self, (CFDateRef)date);
+ }
+ 
+ - (void)setMinimumDaysInFirstWeek:(NSUInteger)mdw
+@@ -580,8 +440,7 @@ US Locale Fiscal Quarters:
+ 
+ - (id)copyWithZone:(NSZone *)zone
+ {
+-    // this seems incomplete
+-    return (id)CFCalendarCreateWithIdentifier(kCFAllocatorDefault, CFCalendarGetIdentifier((CFCalendarRef)self));
++    return (id)_CFCalendarCreateCopy(kCFAllocatorDefault, (CFCalendarRef)self);
+ }
+ 
+ - (NSUInteger)retainCount
+diff --git a/NSDateComponents.m b/NSDateComponents.m
+index b8e41f6..e88073c 100644
+--- a/NSDateComponents.m
++++ b/NSDateComponents.m
+@@ -2,325 +2,254 @@
+ //  NSDateComponents.m
+ //  CoreFoundation
+ //
+-//  Copyright (c) 2014 Apportable. All rights reserved.
+-//
+ 
+ #import "NSCalendarInternal.h"
+-#import <Foundation/NSKeyValueObserving.h>
++#import <Foundation/NSString.h>
++#import <Foundation/NSCoder.h>
++#import <Foundation/NSTimeZone.h>
+ #import "ForFoundationOnly.h"
+ 
+-typedef struct {
+-    NSUInteger unitFlags;
+-    NSInteger era;
+-    NSInteger year;
+-    NSInteger month;
+-    NSInteger dayOfMonth;
+-    NSInteger hourOfDay;
+-    NSInteger minute;
+-    NSInteger second;
+-    NSInteger nanosecond;
+-    NSInteger weekOfYear;
+-    NSInteger weekOfMonth;
+-    NSInteger yearWeekOfYear;
+-    NSInteger weekday;
+-    NSInteger quarter;
+-    NSInteger weekdayOrdinal;
+-    NSCalendar *calendar;
+-    NSTimeZone *timeZone;
+-} NSDateComponentParts;
++enum {
++    ERA, YEAR, MONTH, DAY, HOUR, MINUTE, SECOND, NANOSECOND, WEEKDAY, WEEKDAY_ORDINAL, QUARTER,
++    WEEK_OF_MONTH, WEEK_OF_YEAR, YEAR_FOR_WEEK_OF_YEAR, WEEK, FIELDS
++};
++
++static const struct {
++    NSUInteger unit;
++    NSString *key;
++} fields[FIELDS] = {
++    [ERA] = { NSCalendarUnitEra, @"NS.era" },
++    [YEAR] = { NSCalendarUnitYear, @"NS.year" },
++    [MONTH] = { NSCalendarUnitMonth, @"NS.month" },
++    [DAY] = { NSCalendarUnitDay, @"NS.day" },
++    [HOUR] = { NSCalendarUnitHour, @"NS.hour" },
++    [MINUTE] = { NSCalendarUnitMinute, @"NS.minute" },
++    [SECOND] = { NSCalendarUnitSecond, @"NS.second" },
++    [NANOSECOND] = { NSCalendarUnitNanosecond, @"NS.nanosec" },
++    [WEEKDAY] = { NSCalendarUnitWeekday, @"NS.weekday" },
++    [WEEKDAY_ORDINAL] = { NSCalendarUnitWeekdayOrdinal, @"NS.weekdayOrdinal" },
++    [QUARTER] = { NSCalendarUnitQuarter, @"NS.quarter" },
++    [WEEK_OF_MONTH] = { NSCalendarUnitWeekOfMonth, @"NS.weekOfMonth" },
++    [WEEK_OF_YEAR] = { NSCalendarUnitWeekOfYear, @"NS.weekOfYear" },
++    [YEAR_FOR_WEEK_OF_YEAR] = { NSCalendarUnitYearForWeekOfYear, @"NS.yearForWOY" },
++    [WEEK] = { kCFCalendarUnitWeek, @"NS.week" },
++};
+ 
+ @implementation NSDateComponents
+-
+-+ (id)allocWithZone:(NSZone *)zone
+ {
+-    return (id)___CFAllocateObject2(self, sizeof(NSDateComponentParts));
++    NSInteger _values[FIELDS];
++    BOOL _leapMonth, _leapMonthSet;
++    NSCalendar *_calendar;
++    NSTimeZone *_timeZone;
+ }
+ 
+-- (id)copyWithZone:(NSZone *)zone
+++ (BOOL)supportsSecureCoding
+ {
+-    NSDateComponents *copy = [[[self class] allocWithZone:zone] init];
+-    copy.day = self.day;
+-    copy.month = self.month;
+-    copy.year = self.year;
+-    copy.hour = self.hour;
+-    copy.minute = self.minute;
+-    copy.second = self.second;
+-    copy.nanosecond = self.nanosecond;
+-    copy.weekday = self.weekday;
+-    copy.week = self.week;
+-    copy.era = self.era;
+-    copy.quarter = self.quarter;
+-    copy.weekOfYear = self.weekOfYear;
+-    copy.yearForWeekOfYear = self.yearForWeekOfYear;
+-    copy.weekdayOrdinal = self.weekdayOrdinal;
+-    copy.calendar = self.calendar;
+-    copy.timeZone = self.timeZone;
+-    return copy;
++    return YES;
+ }
+ 
+ - (id)init
+ {
+-    self = [super init];
+-
+-    if (self)
+-    {
+-        NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-        parts->era = INT_MAX;
+-        parts->year = INT_MAX;
+-        parts->month = INT_MAX;
+-        parts->dayOfMonth = INT_MAX;
+-        parts->hourOfDay = INT_MAX;
+-        parts->minute = INT_MAX;
+-        parts->second = INT_MAX;
+-        parts->nanosecond = INT_MAX;
+-        parts->weekOfYear = INT_MAX;
+-        parts->weekOfMonth = INT_MAX;
+-        parts->yearWeekOfYear = INT_MAX;
+-        parts->weekday = INT_MAX;
+-        parts->quarter = INT_MAX;
+-        parts->weekdayOrdinal = INT_MAX;
+-    }
+-
++    if ((self = [super init]))
++        for (int i = 0; i < FIELDS; i++)
++            _values[i] = NSUndefinedDateComponent;
+     return self;
+ }
+ 
+-- (NSInteger)day
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->dayOfMonth;
+-}
+-
+-- (void)setDay:(NSInteger)day
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitDay;
+-    parts->dayOfMonth = day;
+-}
+-
+-- (NSInteger)month
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->month;
+-}
+-
+-- (void)setMonth:(NSInteger)month
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitMonth;
+-    parts->month = month;
+-}
+-
+-- (NSInteger)year
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->year;
+-}
+-
+-- (void)setYear:(NSInteger)year
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitYear;
+-    parts->year = year;
+-}
+-
+-- (NSInteger)hour
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->hourOfDay;
+-}
+-
+-- (void)setHour:(NSInteger)hour
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitHour;
+-    parts->hourOfDay = hour;
+-}
+-
+-- (NSInteger)minute
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->minute;
+-}
+-
+-- (void)setMinute:(NSInteger)minute
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitMinute;
+-    parts->minute = minute;
+-}
+-
+-- (NSInteger)second
++- (void)dealloc
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->second;
++    [_calendar release];
++    [_timeZone release];
++    [super dealloc];
+ }
+ 
+-- (void)setSecond:(NSInteger)second
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitSecond;
+-    parts->second = second;
+-}
+-
+-- (NSInteger)nanosecond
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->nanosecond;
+-}
+-
+-- (void)setNanosecond:(NSInteger)nanosecond
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitNanosecond;
+-    parts->nanosecond = nanosecond;
+-}
+-
+-- (NSInteger)weekday
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->weekday;
+-}
+-
+-- (void)setWeekday:(NSInteger)weekday
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitWeekday;
+-    parts->weekday = weekday;
+-}
+-
+-- (NSInteger)week
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->weekOfMonth;
+-}
+-
+-- (void)setWeek:(NSInteger)week
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitWeekOfMonth;
+-    parts->weekOfMonth = week;
+-}
+-
+-- (NSInteger)era
++- (id)copyWithZone:(NSZone *)zone
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->era;
++    NSDateComponents *copy = [[[self class] allocWithZone:zone] init];
++    memcpy(copy->_values, _values, sizeof(_values));
++    copy->_leapMonth = _leapMonth;
++    copy->_leapMonthSet = _leapMonthSet;
++    copy->_calendar = [_calendar copy];
++    copy->_timeZone = [_timeZone copy];
++    return copy;
+ }
+ 
+-- (void)setEra:(NSInteger)era
++- (id)initWithCoder:(NSCoder *)coder
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitEra;
+-    parts->era = era;
++    if (!(self = [self init]))
++        return nil;
++    for (int i = 0; i < FIELDS; i++)
++        if ([coder containsValueForKey:fields[i].key])
++            _values[i] = [coder decodeIntegerForKey:fields[i].key];
++    if ([coder containsValueForKey:@"NS.leapMonth"])
++        [self setLeapMonth:[coder decodeBoolForKey:@"NS.leapMonth"]];
++    [self setCalendar:[coder decodeObjectOfClass:[NSCalendar class] forKey:@"NS.calendar"]];
++    [self setTimeZone:[coder decodeObjectOfClass:[NSTimeZone class] forKey:@"NS.timezone"]];
++    return self;
+ }
+ 
+-- (NSInteger)quarter
++- (void)encodeWithCoder:(NSCoder *)coder
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->quarter;
++    for (int i = 0; i < FIELDS; i++)
++        if (_values[i] != NSUndefinedDateComponent)
++            [coder encodeInteger:_values[i] forKey:fields[i].key];
++    if (_leapMonthSet)
++        [coder encodeBool:_leapMonth forKey:@"NS.leapMonth"];
++    [coder encodeObject:_calendar forKey:@"NS.calendar"];
++    [coder encodeObject:_timeZone forKey:@"NS.timezone"];
+ }
+ 
+-- (void)setQuarter:(NSInteger)quarter
++- (NSUInteger)hash
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitQuarter;
+-    parts->quarter = quarter;
++    NSUInteger hash = 0;
++    for (int i = 0; i < FIELDS; i++)
++        if (_values[i] != NSUndefinedDateComponent)
++            hash = hash * 31 + _values[i] * (i + 1);
++    return hash;
+ }
+ 
+-- (NSInteger)weekOfMonth
++- (BOOL)isEqual:(id)object
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->weekOfMonth;
++    if (self == object)
++        return YES;
++    if (![object isKindOfClass:[NSDateComponents class]])
++        return NO;
++    NSDateComponents *other = object;
++    return !memcmp(_values, other->_values, sizeof(_values)) && _leapMonth == other->_leapMonth && _leapMonthSet == other->_leapMonthSet &&
++        (_calendar == other->_calendar || [_calendar isEqual:other->_calendar]) && (_timeZone == other->_timeZone || [_timeZone isEqual:other->_timeZone]);
+ }
+ 
+-- (void)setWeekOfMonth:(NSInteger)weekOfMonth
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitWeekOfMonth;
+-    parts->weekOfMonth = weekOfMonth;
++#define FIELD(getter, setter, index) \
++- (NSInteger)getter \
++{ \
++    return _values[index]; \
++} \
++- (void)setter:(NSInteger)value \
++{ \
++    _values[index] = value; \
+ }
+ 
+-- (NSInteger)weekOfYear
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->weekOfYear;
+-}
++FIELD(era, setEra, ERA)
++FIELD(year, setYear, YEAR)
++FIELD(month, setMonth, MONTH)
++FIELD(day, setDay, DAY)
++FIELD(hour, setHour, HOUR)
++FIELD(minute, setMinute, MINUTE)
++FIELD(second, setSecond, SECOND)
++FIELD(nanosecond, setNanosecond, NANOSECOND)
++FIELD(weekday, setWeekday, WEEKDAY)
++FIELD(weekdayOrdinal, setWeekdayOrdinal, WEEKDAY_ORDINAL)
++FIELD(quarter, setQuarter, QUARTER)
++FIELD(weekOfMonth, setWeekOfMonth, WEEK_OF_MONTH)
++FIELD(weekOfYear, setWeekOfYear, WEEK_OF_YEAR)
++FIELD(yearForWeekOfYear, setYearForWeekOfYear, YEAR_FOR_WEEK_OF_YEAR)
++FIELD(week, setWeek, WEEK)
+ 
+-- (void)setWeekOfYear:(NSInteger)weekOfYear
++- (void)setValue:(NSInteger)value forComponent:(NSCalendarUnit)unit
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitWeekOfYear;
+-    parts->weekOfYear = weekOfYear;
++    for (int i = 0; i < FIELDS; i++)
++        if (fields[i].unit == unit)
++            _values[i] = value;
+ }
+ 
+-- (NSInteger)yearForWeekOfYear
++- (NSInteger)valueForComponent:(NSCalendarUnit)unit
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->yearWeekOfYear;
++    for (int i = 0; i < FIELDS; i++)
++        if (fields[i].unit == unit)
++            return _values[i];
++    return NSUndefinedDateComponent;
+ }
+ 
+-- (void)setYearForWeekOfYear:(NSInteger)yearWeekOfYear
++- (BOOL)isLeapMonth
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitYearForWeekOfYear;
+-    parts->yearWeekOfYear = yearWeekOfYear;
++    return _leapMonth;
+ }
+ 
+-- (NSInteger)weekdayOrdinal
++- (void)setLeapMonth:(BOOL)leapMonth
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->weekdayOrdinal;
+-}
+-
+-- (void)setWeekdayOrdinal:(NSInteger)weekdayOrdinal
+-{
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    parts->unitFlags |= NSCalendarUnitWeekdayOrdinal;
+-    parts->weekdayOrdinal = weekdayOrdinal;
++    _leapMonth = leapMonth;
++    _leapMonthSet = YES;
+ }
+ 
+ - (NSCalendar *)calendar
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->calendar;
++    return _calendar;
+ }
+ 
+ - (void)setCalendar:(NSCalendar *)calendar
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-
+-    if (parts->calendar != calendar)
++    if (_calendar != calendar)
+     {
+-        [parts->calendar release];
+-        parts->calendar = [calendar retain];
++        [_calendar release];
++        _calendar = [calendar copy];
++        if (_timeZone)
++            [_calendar setTimeZone:_timeZone];
+     }
+ }
+ 
+ - (NSTimeZone *)timeZone
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    return parts->timeZone;
++    return _timeZone;
+ }
+ 
+ - (void)setTimeZone:(NSTimeZone *)timeZone
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    
+-    if (parts->timeZone != timeZone)
++    if (_timeZone != timeZone)
+     {
+-        [parts->timeZone release];
+-        parts->timeZone = [timeZone retain];
++        [_timeZone release];
++        _timeZone = [timeZone copy];
++        if (_timeZone)
++            [_calendar setTimeZone:_timeZone];
+     }
+ }
+ 
+--(NSDate *)date
++- (NSDate *)date
++{
++    return [_calendar dateFromComponents:self];
++}
++
++- (BOOL)isValidDate
++{
++    return _calendar && [self isValidDateInCalendar:_calendar];
++}
++
++// Valid when the date it makes has these very components.
++- (BOOL)isValidDateInCalendar:(NSCalendar *)calendar
+ {
+-    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+-    if (parts->calendar != nil)
++    if (_values[NANOSECOND] != NSUndefinedDateComponent && (_values[NANOSECOND] < 0 || _values[NANOSECOND] >= 1000000000))
++        return NO;
++    if (_timeZone && ![_timeZone isEqual:[calendar timeZone]])
+     {
+-        return [parts->calendar dateFromComponents:self];
++        calendar = [[calendar copy] autorelease];
++        [calendar setTimeZone:_timeZone];
+     }
+-    return nil;
++    NSDate *date = [calendar dateFromComponents:self];
++    if (!date)
++        return NO;
++    NSUInteger units = 0;
++    for (int i = 0; i < FIELDS; i++)
++        if (i != NANOSECOND && i != WEEK && _values[i] != NSUndefinedDateComponent)
++            units |= fields[i].unit;
++    NSDateComponents *found = [calendar components:units fromDate:date];
++    for (int i = 0; i < FIELDS; i++)
++        if ((units & fields[i].unit) && i != WEEK && found->_values[i] != _values[i])
++            return NO;
++    return YES;
++}
++
++- (NSString *)description
++{
++    NSMutableString *text = [(id)CFStringCreateMutable(kCFAllocatorSystemDefault, 0) autorelease];
++    [text appendFormat:@"<%@: %p> {", [self class], self];
++    if (_calendar)
++        [text appendFormat:@"\n    Calendar: %@", _calendar];
++    if (_timeZone)
++        [text appendFormat:@"\n    TimeZone: %@", _timeZone];
++    for (int i = 0; i < FIELDS; i++)
++        if (_values[i] != NSUndefinedDateComponent)
++            [text appendFormat:@"\n    %@: %ld", [fields[i].key substringFromIndex:3], (long)_values[i]];
++    [text appendString:@"\n}"];
++    return text;
+ }
+ 
+ @end
+diff --git a/NSDictionary.m b/NSDictionary.m
+index a3da56a..1a207bb 100644
+--- a/NSDictionary.m
++++ b/NSDictionary.m
+@@ -186,9 +186,16 @@ CF_PRIVATE
+ 
+ @end
+ 
++// NSDictionary copies its keys, unlike a CFDictionary with the callbacks for
++// CF types.
++static const void *copyKey(CFAllocatorRef allocator, const void *key)
++{
++    return [(id<NSCopying>)key copyWithZone:nil];
++}
++
+ static CFDictionaryKeyCallBacks sNSCFDictionaryKeyCallBacks = {
+     0,
+-    &_NSCFRetain2,
++    &copyKey,
+     &_NSCFRelease2,
+     &_NSCFCopyDescription,
+     &_NSCFEqual,
+@@ -342,16 +349,7 @@ SINGLETON_RR()
+         CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, cnt, &sNSCFDictionaryKeyCallBacks, &sNSCFDictionaryValueCallBacks);
+         for (NSUInteger idx = 0; idx < cnt; idx++)
+         {
+-            if ([(NSObject *)keys[idx] respondsToSelector:@selector(copyWithZone:)])
+-            {
+-                CFDictionarySetValue(dict, keys[idx], objects[idx]);
+-            }
+-            else
+-            {
+-                CFRelease(dict);
+-                dict = NULL;
+-                @throw [NSException exceptionWithName:NSInvalidArgumentException reason:@"" userInfo:@{}];
+-            }
++            CFDictionarySetValue(dict, keys[idx], objects[idx]);
+         }
+ 
+         return (id)dict;
+@@ -1199,7 +1197,11 @@ static NSString *_getDescription(id obj, id locale, int level)
+ 
+ - (void)setObject:(id)obj forKeyedSubscript:(id <NSCopying>)key
+ {
+-    [self setObject:obj forKey:key];
++    // As documented for the subscript, nil removes what is there.
++    if (obj == nil)
++        [self removeObjectForKey:key];
++    else
++        [self setObject:obj forKey:key];
+ }
+ 
+ @end
+diff --git a/NSError.m b/NSError.m
+index e13e6b8..83d4fb6 100644
+--- a/NSError.m
++++ b/NSError.m
+@@ -138,7 +138,22 @@ static NSError *_outOfmemoryError = nil;
+ 
+ - (id)copyWithZone:(NSZone *)zone
+ {
+-    return [[NSError allocWithZone:zone] initWithDomain:[self domain] code:[self code] userInfo:[self userInfo]];
++    return [self retain]; // errors never change
++}
++
++- (NSUInteger)hash
++{
++    return [[self domain] hash] + [self code];
++}
++
++- (BOOL)isEqual:(id)other
++{
++    if (other == self)
++        return YES;
++    if (![other isKindOfClass:[NSError class]] || [other code] != [self code] || ![[other domain] isEqual:[self domain]])
++        return NO;
++    NSDictionary *mine = [self userInfo], *theirs = [(NSError *)other userInfo];
++    return mine == theirs || ([mine count] == 0 && [theirs count] == 0) || [mine isEqual:theirs];
+ }
+ 
+ + (BOOL)supportsSecureCoding
+diff --git a/NSPropertyList.m b/NSPropertyList.m
+index 849cee8..98e6d0e 100644
+--- a/NSPropertyList.m
++++ b/NSPropertyList.m
+@@ -7,8 +7,20 @@
+ 
+ #import <Foundation/NSPropertyList.h>
+ #import <Foundation/NSData.h>
++#import <Foundation/NSException.h>
++#import <Foundation/NSError.h>
+ #import <Foundation/NSString.h>
+ 
++// Errors of CoreFoundation belong to the caller, those of Foundation do not.
++static id take(CFTypeRef result, CFErrorRef failed, NSError **error)
++{
++    if (error && failed)
++        *error = [(NSError *)failed autorelease];
++    else if (failed)
++        CFRelease(failed);
++    return [(id)result autorelease];
++}
++
+ @implementation NSPropertyListSerialization
+ 
+ + (BOOL)propertyList:(id)plist isValidForFormat:(NSPropertyListFormat)format
+@@ -18,22 +30,33 @@
+ 
+ + (NSData *)dataWithPropertyList:(id)plist format:(NSPropertyListFormat)format options:(NSPropertyListWriteOptions)opt error:(out NSError **)error
+ {
+-    return [(NSData *)CFPropertyListCreateData(kCFAllocatorDefault, (CFPropertyListRef)plist, (CFPropertyListFormat)format, opt, (CFErrorRef *)error) autorelease];
++    if (plist == nil)
++        [NSException raise:NSInvalidArgumentException format:(NSString *)CFSTR("*** +[NSPropertyListSerialization dataWithPropertyList:format:options:error:]: property list is nil")];
++    CFErrorRef failed = NULL;
++    CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, (CFPropertyListRef)plist, (CFPropertyListFormat)format, opt, &failed);
++    return take(data, failed, error);
+ }
+ 
+ + (NSInteger)writePropertyList:(id)plist toStream:(NSOutputStream *)stream format:(NSPropertyListFormat)format options:(NSPropertyListWriteOptions)opt error:(out NSError **)error
+ {
+-    return CFPropertyListWrite((CFPropertyListRef)plist, (CFWriteStreamRef)stream, (CFPropertyListFormat)format, opt, (CFErrorRef *)error);
++    CFErrorRef failed = NULL;
++    CFIndex length = CFPropertyListWrite((CFPropertyListRef)plist, (CFWriteStreamRef)stream, (CFPropertyListFormat)format, opt, &failed);
++    take(NULL, failed, error);
++    return length;
+ }
+ 
+ + (id)propertyListWithData:(NSData *)data options:(NSPropertyListReadOptions)opt format:(NSPropertyListFormat *)format error:(out NSError **)error
+ {
+-    return [(id)CFPropertyListCreateWithData(kCFAllocatorDefault, (CFDataRef)data, opt, (CFPropertyListFormat *)format, (CFErrorRef *)error) autorelease];
++    CFErrorRef failed = NULL;
++    CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, (CFDataRef)data, opt, (CFPropertyListFormat *)format, &failed);
++    return take(plist, failed, error);
+ }
+ 
+ + (id)propertyListWithStream:(NSInputStream *)stream options:(NSPropertyListReadOptions)opt format:(NSPropertyListFormat *)format error:(out NSError **)error
+ {
+-    return [(id)CFPropertyListCreateWithStream(kCFAllocatorDefault, (CFReadStreamRef)stream, 0, opt, (CFPropertyListFormat *)format, (CFErrorRef *)error) autorelease];
++    CFErrorRef failed = NULL;
++    CFPropertyListRef plist = CFPropertyListCreateWithStream(kCFAllocatorDefault, (CFReadStreamRef)stream, 0, opt, (CFPropertyListFormat *)format, &failed);
++    return take(plist, failed, error);
+ }
+ 
+ + (NSData *)dataFromPropertyList:(id)plist format:(NSPropertyListFormat)format errorDescription:(out __strong NSString **)errorString
+diff --git a/NSString.m b/NSString.m
+index ce3000b..81c1698 100644
+--- a/NSString.m
++++ b/NSString.m
+@@ -53,6 +53,19 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+     }
+ }
+ 
++static void checkRange(id self, SEL selector, NSRange range)
++{
++    NSUInteger length = CFStringGetLength((CFStringRef)self);
++    if (range.location > length || range.length > length - range.location)
++        [NSException raise:NSRangeException format:(NSString *)CFSTR("*** -[%@ %s]: Range {%lu, %lu} out of bounds; string length %lu"), object_getClass(self), sel_getName(selector), (unsigned long)range.location, (unsigned long)range.length, (unsigned long)length];
++}
++
++static void checkArgument(id self, SEL selector, id argument)
++{
++    if (argument == nil)
++        [NSException raise:NSInvalidArgumentException format:(NSString *)CFSTR("*** -[%@ %s]: nil argument"), object_getClass(self), sel_getName(selector)];
++}
++
+ @implementation __NSCFString
+ 
+ + (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key
+@@ -62,6 +75,9 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+ 
+ - (NSUInteger)replaceOccurrencesOfString:(NSString *)target withString:(NSString *)replacement options:(NSStringCompareOptions)options range:(NSRange)searchRange
+ {
++    checkArgument(self, _cmd, target);
++    checkArgument(self, _cmd, replacement);
++    checkRange(self, _cmd, searchRange);
+     if (!_CFStringIsMutable((CFStringRef)self))
+     {
+         NSInvalidMutation();
+@@ -97,6 +113,7 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+ 
+ - (void)setString:(NSString *)str
+ {
++    checkArgument(self, _cmd, str);
+     if (_CFStringIsMutable((CFStringRef)self))
+     {
+         CFStringReplaceAll((CFMutableStringRef)self, (CFStringRef)str);
+@@ -109,6 +126,7 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+ 
+ - (void)appendFormat:(NSString *)format, ...
+ {
++    checkArgument(self, _cmd, format);
+     if (_CFStringIsMutable((CFStringRef)self))
+     {
+         va_list args;
+@@ -124,6 +142,7 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+ 
+ - (void)deleteCharactersInRange:(NSRange)range
+ {
++    checkRange(self, _cmd, range);
+     if (_CFStringIsMutable((CFStringRef)self))
+     {
+         CFStringDelete((CFMutableStringRef)self, CFRangeMake(range.location, range.length));
+@@ -136,6 +155,7 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+ 
+ - (void)appendString:(NSString *)str
+ {
++    checkArgument(self, _cmd, str);
+     CFIndex len = _CFStringGetLength2((CFStringRef)self);
+     int ret = __CFStringCheckAndReplace((CFMutableStringRef)self, CFRangeMake(len, 0), (CFStringRef)str);
+     mutateError(self, _cmd, ret);
+@@ -143,6 +163,8 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+ 
+ - (void)insertString:(NSString *)str atIndex:(NSUInteger)index
+ {
++    checkArgument(self, _cmd, str);
++    checkRange(self, _cmd, NSMakeRange(index, 0));
+     if (_CFStringIsMutable((CFStringRef)self))
+     {
+         CFStringInsert((CFMutableStringRef)self, index, (CFStringRef)str);
+@@ -155,6 +177,8 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+ 
+ - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)replacement
+ {
++    checkArgument(self, _cmd, replacement);
++    checkRange(self, _cmd, range);
+     if (_CFStringIsMutable((CFStringRef)self))
+     {
+         CFStringReplace((CFMutableStringRef)self, CFRangeMake(range.location, range.length), (CFStringRef)replacement);
+@@ -204,16 +228,19 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+ 
+ - (void)getLineStart:(NSUInteger *)startPtr end:(NSUInteger *)lineEndPtr contentsEnd:(NSUInteger *)contentsEndPtr forRange:(NSRange)range
+ {
++    checkRange(self, _cmd, range);
+     CFStringGetLineBounds((CFStringRef)self, CFRangeMake(range.location, range.length), (CFIndex *)startPtr, (CFIndex *)lineEndPtr, (CFIndex *)contentsEndPtr);
+ }
+ 
+ - (BOOL)hasSuffix:(NSString *)prefix
+ {
++    checkArgument(self, _cmd, prefix);
+     return CFStringHasSuffix((CFStringRef)self, (CFStringRef)prefix);
+ }
+ 
+ - (BOOL)hasPrefix:(NSString *)suffix
+ {
++    checkArgument(self, _cmd, suffix);
+     return CFStringHasPrefix((CFStringRef)self, (CFStringRef)suffix);
+ }
+ 
+@@ -239,6 +266,7 @@ static inline void mutateError(id self, SEL _cmd, int err) {
+ 
+ - (id)substringWithRange:(NSRange)range
+ {
++    checkRange(self, _cmd, range);
+     return [(__NSCFString *)CFStringCreateWithSubstring(kCFAllocatorDefault, (CFStringRef)self, CFRangeMake(range.location, range.length)) autorelease];
+ }
+ 
+@@ -326,11 +354,14 @@ static inline const char *cStringForEncoding(__NSCFString *self, CFStringEncodin
+ 
+ - (void)getCharacters:(unichar *)buffer range:(NSRange)range
+ {
++    checkRange(self, _cmd, range);
+     CFStringGetCharacters((CFStringRef)self, CFRangeMake(range.location, range.length), buffer);
+ }
+ 
+ - (unichar)characterAtIndex:(NSUInteger)index
+ {
++    if (index >= (NSUInteger)CFStringGetLength((CFStringRef)self))
++        checkRange(self, _cmd, NSMakeRange(index, 1));
+     return CFStringGetCharacterAtIndex((CFStringRef)self, index);
+ }
+ 
+diff --git a/NSTimeZone.m b/NSTimeZone.m
+index f2ed84a..9bfd017 100644
+--- a/NSTimeZone.m
++++ b/NSTimeZone.m
+@@ -70,13 +70,12 @@ NSNotificationName const NSSystemTimeZoneDidChangeNotification = @"kCFTimeZoneSy
+ 
+ - (id)copyWithZone:(NSZone *)zone
+ {
+-    NSRequestConcreteImplementation();
+-    return nil;
++    return [self retain]; // time zones never change
+ }
+ 
+ + (BOOL)supportsSecureCoding
+ {
+-    return NO;
++    return YES;
+ }
+ 
+ - (CFTypeID)_cfTypeID
+@@ -115,15 +114,7 @@ NSNotificationName const NSSystemTimeZoneDidChangeNotification = @"kCFTimeZoneSy
+ 
+ + (NSTimeZone *)localTimeZone
+ {
+-    static NSTimeZone *localTZ = nil;
+-    static dispatch_once_t once = 0L;
+-    dispatch_once(&once, ^{
+-        CFStringRef zoneName = CFStringCreateWithCString(kCFAllocatorDefault, getenv("TZ"), kCFStringEncodingUTF8);
+-        localTZ = (NSTimeZone *)CFTimeZoneCreateWithName(NULL, zoneName, false);
+-        [localTZ retain];
+-        CFRelease(zoneName);
+-    });
+-    return localTZ;
++    return [self defaultTimeZone];
+ }
+ 
+ + (NSArray *)knownTimeZoneNames
+@@ -148,8 +139,7 @@ NSNotificationName const NSSystemTimeZoneDidChangeNotification = @"kCFTimeZoneSy
+ 
+ - (NSString *)abbreviation
+ {
+-    NSRequestConcreteImplementation();
+-    return nil;
++    return [self abbreviationForDate:[NSDate date]];
+ }
+ 
+ - (BOOL)isDaylightSavingTime
+@@ -355,24 +345,7 @@ static void NSTimeZoneCacheAdd(NSString *name, NSTimeZone *tz)
+ 
+ - (NSString *)abbreviationForDate:(NSDate *)aDate
+ {
+-    //This implementation is more correct than calling CFTimeZoneCopyAbbreviation from this point.
+-    //TODO - account for daylight savings by using ICU
+-    const void *keys[48];
+-    const void *values[48];
+-    CFDictionaryGetKeysAndValues((CFDictionaryRef)[NSTimeZone abbreviationDictionary], keys, values);
+-    
+-    for (int i = 0; i < 48; i++)
+-    {
+-        if ([((NSString*)values[i]) isEqualToString:[self name]])
+-        {
+-            return keys[i];
+-        }
+-    }
+-    
+-    return nil;
+-
+-    //This date is not the date that is sourced for the timezone, but used for determining the current daylight savings status
+-    //return [(NSString *)CFTimeZoneCopyAbbreviation((CFTimeZoneRef)self, [aDate timeIntervalSinceReferenceDate]) autorelease];
++    return [(NSString *)CFTimeZoneCopyAbbreviation((CFTimeZoneRef)self, [aDate timeIntervalSinceReferenceDate]) autorelease];
+ }
+ 
+ - (NSString *)description
+diff --git a/NSURL.m b/NSURL.m
+index 1a020de..6d70242 100644
+--- a/NSURL.m
++++ b/NSURL.m
+@@ -15,14 +15,31 @@
+ #import "CFPriv.h"
+ #import "NSURLInternal.h"
+ #import <objc/runtime.h>
+-#include <sys/statvfs.h>
+-#include <sys/stat.h>
+-#include <dlfcn.h>
++#include <pthread.h>
++
++extern void _CFURLClearNonTemporaryResourceProperties(CFURLRef url);
+ 
+ #define STACK_BUFFER_SIZE 100 // pretty safe bet this will be quite unlikely to use more than this since there are only 94 properties
+ 
+ NSString *const NSURLFileScheme = @"file";
+ NSString *const NSURLAddedToDirectoryDateKey = @"NSURLAddedToDirectoryDateKey";
++NSString *const NSURLFileContentIdentifierKey = @"NSURLFileContentIdentifierKey";
++NSString *const NSURLMayShareFileContentKey = @"NSURLMayShareFileContentKey";
++NSString *const NSURLMayHaveExtendedAttributesKey = @"NSURLMayHaveExtendedAttributesKey";
++NSString *const NSURLIsPurgeableKey = @"NSURLIsPurgeableKey";
++NSString *const NSURLIsSparseKey = @"NSURLIsSparseKey";
++NSString *const NSURLFileProtectionKey = @"NSURLFileProtectionKey";
++NSString *const NSURLVolumeSupportsFileCloningKey = @"NSURLVolumeSupportsFileCloningKey";
++NSString *const NSURLVolumeSupportsSwapRenamingKey = @"NSURLVolumeSupportsSwapRenamingKey";
++NSString *const NSURLVolumeSupportsExclusiveRenamingKey = @"NSURLVolumeSupportsExclusiveRenamingKey";
++NSString *const NSURLVolumeSupportsImmutableFilesKey = @"NSURLVolumeSupportsImmutableFilesKey";
++NSString *const NSURLVolumeSupportsAccessPermissionsKey = @"NSURLVolumeSupportsAccessPermissionsKey";
++NSString *const NSURLDirectoryEntryCountKey = @"NSURLDirectoryEntryCountKey";
++NSString *const NSURLVolumeTypeNameKey = @"NSURLVolumeTypeNameKey";
++NSString *const NSURLVolumeSubtypeKey = @"NSURLVolumeSubtypeKey";
++NSString *const NSURLVolumeMountFromLocationKey = @"NSURLVolumeMountFromLocationKey";
++NSString *const NSURLVolumeSupportsFileProtectionKey = @"NSURLVolumeSupportsFileProtectionKey";
++NSString *const NSURLUbiquitousItemIsExcludedFromSyncKey = @"NSURLUbiquitousItemIsExcludedFromSyncKey";
+ NSString *const NSURLKeysOfUnsetValuesKey = @"NSURLKeysOfUnsetValuesKey";
+ NSString *const NSURLNameKey = @"NSURLNameKey";
+ NSString *const NSURLLocalizedNameKey = @"NSURLLocalizedNameKey";
+@@ -140,880 +157,55 @@ NSString *const NSURLVolumeSupportsCompressionKey = @"NSURLVolumeSupportsCompres
+ 
+ 
+ 
+-static void posixError(CFErrorRef *error) {
+-    const CFStringRef keys[1] = {
+-        kCFErrorUnderlyingErrorKey,
+-    };
+-    CFStringRef err = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%s"), strerror(errno));
+-    CFTypeRef values[1] = {
+-        err,
+-    };
+-
+-    if (error != NULL)
+-    {
+-        *error = CFErrorCreateWithUserInfoKeysAndValues(kCFAllocatorDefault, kCFErrorDomainPOSIX, errno, (const void *const *)keys, (const void *const *)values, 1);
+-    }
+-
+-    CFRelease(err);
+-}
+-
+-static void dlError(CFErrorRef *error) {
+-    int saved_errno = errno;
+-    const CFStringRef key = kCFErrorUnderlyingErrorKey;
+-    CFStringRef underlyingError = CFStringCreateWithCString(kCFAllocatorDefault, dlerror(), kCFStringEncodingUTF8);
+-    CFTypeRef value = underlyingError;
+-    
+-    if(error != NULL)
+-        *error = CFErrorCreateWithUserInfoKeysAndValues(kCFAllocatorDefault, kCFErrorDomainPOSIX, saved_errno, (const void *const *) &key, (const void *const *) &value, 1); 
+-    CFRelease(underlyingError);
+-};
+-
+-static Boolean CFURLStat(CFURLRef url, struct stat *info) {
+-    UInt8 path[PATH_MAX] = { 0 };
+-
+-    if (CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX))
+-    {
+-        return stat(path, info) != -1;
+-    }
+-
+-    return false;
+-}
+-
+-static pthread_mutex_t resInfoLock = PTHREAD_MUTEX_INITIALIZER;
+-
+-static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErrorRef *error)
+-{
+-    CFTypeRef value = NULL;
+-    struct stat info;
+-    // NOTE: not all of the properties are currently supported, however the most common ones should have quasi-reasonable implementations
+-    if (CFEqual(key, kCFURLNameKey))
+-    {
+-        //Key for the resource’s name in the file system, returned as a CFString object.
+-        CFURLRef trimmed = CFURLCreateCopyDeletingPathExtension(kCFAllocatorDefault, url);
+-        value = CFURLCopyLastPathComponent(trimmed);
+-        CFRelease(trimmed);
+-    }
+-    else if (CFEqual(key, kCFURLLocalizedNameKey))
+-    {
+-        // Key for the resource’s localized or extension-hidden name, retuned as a CFString object.
+-        CFURLRef trimmed = CFURLCreateCopyDeletingPathExtension(kCFAllocatorDefault, url);
+-        value = CFURLCopyLastPathComponent(trimmed); // this should be localized
+-        CFRelease(trimmed);
+-    }
+-    else if (CFEqual(key, kCFURLPathKey))
+-    {
+-        // A CFString value containing the URL’s path as a file system path. (read-only)
+-        value = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
+-    }
+-    else if (CFEqual(key, kCFURLIsRegularFileKey))
+-    {
+-        // Key for determining whether the resource is a regular file, as opposed to a directory or a symbolic link. Returned as a CFBoolean object.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = S_ISREG(info.st_mode) ? kCFBooleanTrue : kCFBooleanFalse;
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLIsDirectoryKey))
+-    {
+-        // Key for determining whether the resource is a directory, returned as a CFBoolean object.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = S_ISDIR(info.st_mode) ? kCFBooleanTrue : kCFBooleanFalse;
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLIsSymbolicLinkKey))
+-    {
+-        // Key for determining whether the resource is a directory, returned as a CFBoolean object.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = S_ISLNK(info.st_mode) ? kCFBooleanTrue : kCFBooleanFalse;
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLIsVolumeKey))
+-    {
+-        // is this doable?
+-    }
+-    else if (CFEqual(key, kCFURLIsPackageKey))
+-    {
+-        // is this doable?
+-    }
+-    else if (CFEqual(key, kCFURLIsSystemImmutableKey))
+-    {
+-        // Key for determining whether the resource's system immutable bit is set, returned as a CFBoolean object.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = (info.st_mode & S_IWOTH) != S_IWOTH ? kCFBooleanTrue : kCFBooleanFalse;
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLIsUserImmutableKey))
+-    {
+-        // Key for determining whether the resource's user immutable bit is set, returned as a CFBoolean object.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = (info.st_mode & S_IWUSR) != S_IWUSR ? kCFBooleanTrue : kCFBooleanFalse;
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLIsHiddenKey))
+-    {
+-        CFStringRef lastPathComp = CFURLCopyLastPathComponent(url);
+-        Boolean isHidden = false;
+-
+-        if (CFStringGetLength(lastPathComp) > 0)
+-        {
+-            isHidden = CFStringGetCharacterAtIndex(lastPathComp, 0) == '.';
+-        }
+-
+-        value = isHidden ? kCFBooleanTrue : kCFBooleanFalse;
+-        CFRelease(lastPathComp);
+-    }
+-    else if (CFEqual(key, kCFURLHasHiddenExtensionKey))
+-    {
+-        value = kCFBooleanFalse;
+-    }
+-    else if (CFEqual(key, kCFURLCreationDateKey))
+-    {
+-        // Key for the resource’s creation date, returned as a CFDate object if the volume supports creation dates, or nil if creation dates are unsupported.
+-        if (CFURLStat(url, &info))
+-        {
+-            CFTimeInterval t = (CFTimeInterval)(info.st_ctime * NSEC_PER_SEC + info.st_ctimespec.tv_nsec) / (CFTimeInterval)NSEC_PER_SEC;
+-            value = CFDateCreate(kCFAllocatorDefault, t);
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLContentAccessDateKey))
+-    {
+-        if (CFURLStat(url, &info))
+-        {
+-            CFTimeInterval t = (CFTimeInterval)(info.st_atime * NSEC_PER_SEC + info.st_atimespec.tv_nsec) / (CFTimeInterval)NSEC_PER_SEC;
+-            value = CFDateCreate(kCFAllocatorDefault, t);
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLContentModificationDateKey))
+-    {
+-        if (CFURLStat(url, &info))
+-        {
+-            CFTimeInterval t = (CFTimeInterval)(info.st_mtime * NSEC_PER_SEC + info.st_mtimespec.tv_nsec) / (CFTimeInterval)NSEC_PER_SEC;
+-            value = CFDateCreate(kCFAllocatorDefault, t);
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLAttributeModificationDateKey))
+-    {
+-        if (CFURLStat(url, &info))
+-        {
+-            CFTimeInterval t = (CFTimeInterval)(info.st_mtime * NSEC_PER_SEC + info.st_mtimespec.tv_nsec) / (CFTimeInterval)NSEC_PER_SEC;
+-            value = CFDateCreate(kCFAllocatorDefault, t);
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLLinkCountKey))
+-    {
+-        // Key for the number of hard links to the resource, returned as a CFNumber object.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &info.st_nlink);
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLParentDirectoryURLKey))
+-    {
+-        // Key for the parent directory of the resource, returned as a CFURL object, or nil if the resource is the root directory of its volume.
+-        value = CFURLCreateCopyDeletingLastPathComponent(kCFAllocatorDefault, url);
+-    }
+-    else if (CFEqual(key, kCFURLVolumeURLKey))
+-    {
+-        // is this doable?
+-    }
+-    else if (CFEqual(key, kCFURLTypeIdentifierKey))
+-    {
+-        // Key for the resource’s uniform type identifier (UTI), returned as a CFString object.
+-        static dispatch_once_t pred;
+-        static void* LaunchServicesHandle;
+-        static CFErrorRef LaunchServicesHandleError;
+-
+-        dispatch_once(&pred, ^{
+-            LaunchServicesHandle = dlopen("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices", RTLD_LAZY | RTLD_LOCAL);
+-            if(LaunchServicesHandle == NULL)
+-                dlError(&LaunchServicesHandleError);
+-            });
+-
+-        if(LaunchServicesHandle == NULL){
+-            if (error != NULL)
+-                *error = CFRetain(LaunchServicesHandleError);
+-            return NULL;
+-        }
+-
+-        static CFStringRef (*UTTypeCreatePreferredIdentifierForTag)(CFStringRef, CFStringRef, _Nullable CFStringRef);
+-        static CFStringRef *tagType;
+-        static dispatch_once_t dlsym_pred;
+-
+-        dispatch_once(&dlsym_pred, ^{
+-            UTTypeCreatePreferredIdentifierForTag = dlsym(LaunchServicesHandle, "UTTypeCreatePreferredIdentifierForTag");
+-            tagType = dlsym(LaunchServicesHandle, "kUTTagClassFilenameExtension");
+-            if(UTTypeCreatePreferredIdentifierForTag == NULL || tagType == NULL)
+-                dlError(&LaunchServicesHandleError);
+-        });
+-
+-        if(UTTypeCreatePreferredIdentifierForTag == NULL || tagType == NULL){
+-            if (error != NULL)
+-                *error = CFRetain(LaunchServicesHandleError);
+-            return NULL;
+-        }
+-        
+-        CFStringRef extension = CFURLCopyPathExtension(url);
+-        value = UTTypeCreatePreferredIdentifierForTag(*tagType, extension, NULL); 
+-
+-        CFRelease(extension);
+-    }
+-    else if (CFEqual(key, kCFURLLocalizedTypeDescriptionKey))
+-    {
+-        // Key for the resource’s localized type description, returned as a CFString object.
+-
+-    }
+-    else if (CFEqual(key, kCFURLLabelNumberKey))
+-    {
+-        // Key for the resource’s label number, returned as a CFNumber object.
+-    }
+-    else if (CFEqual(key, kCFURLLabelColorKey))
+-    {
+-        
+-    }
+-    else if (CFEqual(key, kCFURLLocalizedLabelKey))
+-    {
+-        
+-    }
+-    else if (CFEqual(key, kCFURLEffectiveIconKey))
+-    {
+-        
+-    }
+-    else if (CFEqual(key, kCFURLCustomIconKey))
+-    {
+-        
+-    }
+-    else if (CFEqual(key, kCFURLFileResourceIdentifierKey))
+-    {
+-        // Key for the resource’s unique identifier, returned as a CFType object.
+-        // This identifier can be used to determine equality between file system resources with the CFEqual function. Two resources are equal if they have the same file-system path or if their paths link to the same inode on the same file system.
+-        // The value of this identifier is not persistent across system restarts.
+-        // Available in iOS 5.0 and later.
+-
+-    }
+-    else if (CFEqual(key, kCFURLVolumeIdentifierKey))
+-    {
+-        
+-    }
+-    else if (CFEqual(key, kCFURLPreferredIOBlockSizeKey))
+-    {
+-        // Key for the optimal block size to use when reading or writing this file's data, returned as a CFNumber object, or NULL if the preferred size is not available.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &info.st_blksize);
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLIsReadableKey))
+-    {
+-        // Key for determining whether the current process (as determined by the EUID) can read the resource, returned as a CFBoolean object.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = (info.st_mode & S_IRUSR) == S_IRUSR ? kCFBooleanTrue : kCFBooleanFalse;
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLIsWritableKey))
+-    {
+-        // Key for determining whether the current process (as determined by the EUID) can write to the resource, returned as a CFBoolean object.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = (info.st_mode & S_IWUSR) == S_IWUSR ? kCFBooleanTrue : kCFBooleanFalse;
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLIsExecutableKey))
+-    {
+-        // Key for determining whether the current process (as determined by the EUID) can execute the resource (if it is a file) or search the resource (if it is a directory), returned as a CFBoolean object.
+-        if (CFURLStat(url, &info))
+-        {
+-            value = (info.st_mode & S_IXUSR) == S_IXUSR ? kCFBooleanTrue : kCFBooleanFalse;
+-        }
+-        else
+-        {
+-            posixError(error);
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLFileSecurityKey))
+-    {
+-        
+-    }
+-    else if (CFEqual(key, kCFURLIsExcludedFromBackupKey))
+-    {
+-        value = kCFBooleanTrue;
+-    }
+-    else if (CFEqual(key, kCFURLFileResourceTypeKey))
+-    {
+-        // Key for the resource’s object type, returned as a CFString object. See “File Resource Types” for possible values.
+-    }
+-    else if (CFEqual(key, kCFURLVolumeAvailableCapacityKey))
+-    {
+-        UInt8 path[PATH_MAX] = { 0 };
+-
+-        if (CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX))
+-        {
+-            struct statvfs vfs;
+-            if (statvfs(path, &vfs) == 0)
+-            {
+-                long long b = ((UInt64)vfs.f_bavail) * vfs.f_bsize;
+-                value = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &b);
+-            }
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLVolumeAvailableCapacityForImportantUsageKey))
+-    {
+-        UInt8 path[PATH_MAX] = { 0 };
+-
+-        if (CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX))
+-        {
+-            struct statvfs vfs;
+-            if (statvfs(path, &vfs) == 0)
+-            {
+-                long long b = ((UInt64)vfs.f_bfree) * vfs.f_bsize;
+-                value = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &b);
+-            }
+-        }
+-    }
+-    else if (CFEqual(key, kCFURLVolumeTotalCapacityKey))
+-    {
+-        UInt8 path[PATH_MAX] = { 0 };
+-
+-        if (CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX))
+-        {
+-            struct statvfs vfs;
+-            if (statvfs(path, &vfs) == 0)
+-            {
+-                long long b = ((UInt64)vfs.f_blocks) * vfs.f_bsize;
+-                value = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &b);
+-            }
+-        }
+-    }
+-
+-    return value;
+-}
+-
+-static const void *nullSafeRetain(CFAllocatorRef allocator, const void *value)
+-{
+-    if (value != NULL)
+-    {
+-        return (const void *)CFRetain((CFTypeRef)value);
+-    }
+-    else
+-    {
+-        return NULL;
+-    }
+-}
+-
+-static void nullSafeRelease(CFAllocatorRef allocator, const void *value)
+-{
+-    if (value != NULL)
+-    {
+-        CFRelease((CFTypeRef)value);
+-    }
+-}
+-
+-static CFStringRef nullSafeCopyDescription(const void *value)
+-{
+-    if (value != NULL)
+-    {
+-        return CFCopyDescription((CFTypeRef)value);
+-    }
+-    else
+-    {
+-        return CFSTR("(null)");
+-    }
+-}
+-
+-static Boolean nullSafeEqual(const void *value1, const void *value2)
+-{
+-    if (value1 == NULL || value2 == NULL)
+-    {
+-        return value1 == value2;
+-    }
+-    else
+-    {
+-        return CFEqual((CFTypeRef)value1, (CFTypeRef)value2);
+-    }
+-}
+-
+-
+-static CFDictionaryValueCallBacks nullSafeCallbacks = {
+-    0,
+-    &nullSafeRetain,
+-    &nullSafeRelease,
+-    &nullSafeCopyDescription,
+-    &nullSafeEqual,
+-};
+-
+-static inline CFMutableDictionaryRef CFURLResourceInfo(CFURLRef url)
+-{
+-    CFMutableDictionaryRef resourceInfo = __CFURLResourceInfoPtr(url);
+-    pthread_mutex_lock(&resInfoLock);
+-
+-    if (resourceInfo == NULL)
+-    {
+-        resourceInfo = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFCopyStringDictionaryKeyCallBacks, &nullSafeCallbacks);
+-        __CFURLSetResourceInfoPtr(url, resourceInfo); // retains the info
+-        CFRelease(resourceInfo);
+-    }
+-
+-    resourceInfo = (CFMutableDictionaryRef)CFRetain(resourceInfo);
+-    pthread_mutex_unlock(&resInfoLock);
+-    return resourceInfo;
+-}
+-
+-static inline void CFURLResourceInfoUpdate(CFMutableDictionaryRef info, CFStringRef key, CFTypeRef value)
+-{
+-    pthread_mutex_lock(&resInfoLock);
+-    CFDictionarySetValue(info, key, value);
+-    pthread_mutex_unlock(&resInfoLock);
+-}
+-
+-static inline void CFURLResourceInfoUpdateRelease(CFMutableDictionaryRef info, CFStringRef key, CFTypeRef value)
+-{
+-    pthread_mutex_lock(&resInfoLock);
+-    CFDictionarySetValue(info, key, value);
+-    CFRelease(info);
+-    pthread_mutex_unlock(&resInfoLock);
+-}
+-
+-static inline void CFURLResourceInfoRelease(CFMutableDictionaryRef info)
+-{
+-    pthread_mutex_lock(&resInfoLock);
+-    CFRelease(info);
+-    pthread_mutex_unlock(&resInfoLock);
+-}
+-
+-Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *propertyValueTypeRefPtr, CFErrorRef *error)
+-{
+-    if (propertyValueTypeRefPtr != NULL)
+-    {
+-        *(CFTypeRef *)propertyValueTypeRefPtr = NULL;
+-    }
+-
+-    if (error != NULL)
+-    {
+-        *error = NULL;
+-    }
+-
+-    CFMutableDictionaryRef resourceInfo = CFURLResourceInfo(url);
+-    CFTypeRef value = (CFTypeRef)CFDictionaryGetValue(resourceInfo, key);
+-
+-    if (value == NULL)
+-    {
+-        value = CFURLCreatePropertyForKey(url, key, error);
+-    }
+-    else
+-    {
+-        value = CFRetain(value);
+-    }
+-    
+-    if (propertyValueTypeRefPtr != NULL)
+-    {
+-        *(CFTypeRef *)propertyValueTypeRefPtr = value;
+-    }
+-    
+-    CFURLResourceInfoUpdateRelease(resourceInfo, key, value);
+-
+-    if (value != NULL)
+-    {
+-        CFRelease(value);
+-        return true;
+-    }
+-
+-    return false;
+-}
+-
+-CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys, CFErrorRef *error)
+-{
+-    CFDictionaryRef props = NULL;
+-    CFTypeRef stack_keys[STACK_BUFFER_SIZE] = { NULL };
+-    CFTypeRef stack_values[STACK_BUFFER_SIZE] = { NULL };
+-    CFTypeRef *property_keys = &stack_keys[0];
+-    CFTypeRef *property_values = &stack_values[0];
+-    CFMutableDictionaryRef resourceInfo = CFURLResourceInfo(url);
+-    CFIndex count = CFArrayGetCount(keys);
+-    CFIndex propCount = 0;
+-    if (count > STACK_BUFFER_SIZE)
+-    {
+-        property_keys = malloc(sizeof(CFTypeRef) * count);
+-
+-        if (property_keys == NULL)
+-        {
+-            // populate malloc error here
+-            return NULL;
+-        }
+-
+-        property_values = malloc(sizeof(CFTypeRef) * count);
+-
+-        if (property_values == NULL)
+-        {
+-            free(property_keys);
+-            // populate malloc error here
+-            return NULL;
+-        }
+-    }
+-
+-    for (CFIndex idx = 0; idx < count; idx++)
+-    {
+-        CFStringRef key = CFArrayGetValueAtIndex(keys, idx);
+-        CFTypeRef value = (CFTypeRef)CFDictionaryGetValue(resourceInfo, key);
+-
+-        if (value == NULL)
+-        {
+-            value = CFURLCreatePropertyForKey(url, key, error);
+-        }
+-        else
+-        {
+-            value = CFRetain(value);
+-        }
+-
+-        CFURLResourceInfoUpdate(resourceInfo, key, value);
+-
+-        if (value != NULL)
+-        {
+-            property_keys[propCount] = key;
+-            property_values[propCount] = value;
+-            propCount++;
+-        }
+-
+-    }
+-
+-    CFURLResourceInfoRelease(resourceInfo);
+-
+-    props = CFDictionaryCreate(kCFAllocatorDefault, property_keys, property_values, propCount, &kCFCopyStringDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+-
+-    if (property_keys != &stack_keys[0])
+-    {
+-        free(property_keys);
+-    }
+-
+-    for (CFIndex idx = 0; idx < propCount; idx++)
+-    {
+-        CFRelease(property_values[idx]);
+-    }
+-
+-    if (property_values != &stack_values[0])
+-    {
+-        free(property_values);
+-    }
+-
+-    return props;
+-}
+-
+-static CFTypeRef CFURLSetPropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef value, CFErrorRef *error) {
+-    CFTypeRef acceptedValue = NULL;
+-    // Verify that these only set meta-data and not twiddle real file system items
+-    if (CFEqual(key, kCFURLNameKey) && CFGetTypeID(value) == CFStringGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLLocalizedNameKey) && CFGetTypeID(value) == CFStringGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLPathKey) && CFGetTypeID(value) == CFStringGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsRegularFileKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsDirectoryKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsSymbolicLinkKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsVolumeKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsPackageKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsSystemImmutableKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsUserImmutableKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsHiddenKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLHasHiddenExtensionKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLCreationDateKey) && CFGetTypeID(value) == CFDateGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLContentAccessDateKey) && CFGetTypeID(value) == CFDateGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLContentModificationDateKey) && CFGetTypeID(value) == CFDateGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLAttributeModificationDateKey) && CFGetTypeID(value) == CFDateGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLLinkCountKey) && CFGetTypeID(value) == CFNumberGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLParentDirectoryURLKey) && CFGetTypeID(value) == CFURLGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLVolumeURLKey) && CFGetTypeID(value) == CFURLGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLTypeIdentifierKey) && CFGetTypeID(value) == CFStringGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLLocalizedTypeDescriptionKey) && CFGetTypeID(value) == CFStringGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLLabelNumberKey) && CFGetTypeID(value) == CFNumberGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLLabelColorKey))
+-    {
+-        // not supported, and what is a CFColorRef anyhow? do they mean CGColorRef?
+-    }
+-    else if (CFEqual(key, kCFURLLocalizedLabelKey) && CFGetTypeID(value) == CFStringGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLEffectiveIconKey))
+-    {
+-        // not supported, go away!
+-    }
+-    else if (CFEqual(key, kCFURLCustomIconKey))
+-    {
+-        // same as prev
+-    }
+-    else if (CFEqual(key, kCFURLFileResourceIdentifierKey))
+-    {
+-        // NO
+-    }
+-    else if (CFEqual(key, kCFURLVolumeIdentifierKey))
+-    {
+-        // not supported
+-    }
+-    else if (CFEqual(key, kCFURLPreferredIOBlockSizeKey) && CFGetTypeID(value) == CFNumberGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsReadableKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsWritableKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLIsExecutableKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLFileSecurityKey))
+-    {
+-        // not supported
+-    }
+-    else if (CFEqual(key, kCFURLIsExcludedFromBackupKey) && CFGetTypeID(value) == CFBooleanGetTypeID())
+-    {
+-        acceptedValue = CFRetain(value);
+-    }
+-    else if (CFEqual(key, kCFURLFileResourceTypeKey))
+-    {
+-        // not supported
+-    }
+-
+-    return acceptedValue;
+-}
++// NSURL drops what it cached of the file system when the main run loop runs,
++// as documented: every pass starts a new generation.
++static _Atomic uint32_t cacheGeneration = 1;
+ 
+-Boolean CFURLSetResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef propertyValue, CFErrorRef *error)
++static void newGeneration(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
+ {
+-    CFMutableDictionaryRef resourceInfo = CFURLResourceInfo(url);
+-
+-    CFTypeRef value = CFURLSetPropertyForKey(url, key, propertyValue, error);
+-    
+-    CFURLResourceInfoUpdateRelease(resourceInfo, key, value);
+-
+-    if (value != NULL)
+-    {
+-        return true;
+-    }
+-    else
+-    {
+-        return false;
+-    }
++    cacheGeneration++;
+ }
+ 
+-struct URLPropertyContext {
+-    CFURLRef url;
+-    CFErrorRef *error;
+-    CFMutableDictionaryRef resourceInfo;
+-    Boolean *success;
+-};
+-
+-static void applyProperties(const void *key, const void *value, void *context)
++static void refreshCache(NSURL *url)
+ {
+-    struct URLPropertyContext *ctx = (struct URLPropertyContext *)context;
+-    if (!*ctx->success)
+-    {
++    static dispatch_once_t once;
++    static char key;
++    dispatch_once(&once, ^{
++        CFRunLoopObserverRef observer = CFRunLoopObserverCreate(kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 0, newGeneration, NULL);
++        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
++        CFRelease(observer);
++    });
++    if (!pthread_main_np())
+         return;
+-    }
+-
+-    CFTypeRef acceptedValue = CFURLSetPropertyForKey(ctx->url, key, value, ctx->error);
+-    if (acceptedValue != NULL)
+-    {
+-        CFURLResourceInfoUpdate(ctx->resourceInfo, key, acceptedValue);
+-        CFRelease(acceptedValue);
+-    }
+-    else
+-    {
+-        *ctx->success = false;
+-    }
+-}
+-
+-Boolean CFURLSetResourcePropertiesForKeys(CFURLRef url, CFDictionaryRef keyedPropertyValues, CFErrorRef *error)
+-{
+-    Boolean success = true;
+-    CFMutableDictionaryRef resourceInfo = CFURLResourceInfo(url);
+-    struct URLPropertyContext ctx = {
+-        url,
+-        error,
+-        resourceInfo,
+-        &success
+-    };
+-
+-    CFDictionaryApplyFunction(resourceInfo, &applyProperties, &ctx);
+-    CFURLResourceInfoRelease(resourceInfo);
+-
+-    return success;
+-}
+-
+-CFDataRef CFURLCreateBookmarkDataFromFile(CFAllocatorRef allocator, CFURLRef fileURL, CFErrorRef *errorRef)
+-{
+-#warning TODO: FIXME
+-    return NULL;
+-}
+-
+-Boolean CFURLWriteBookmarkDataToFile(CFDataRef bookmarkRef, CFURLRef fileURL, CFURLBookmarkFileCreationOptions options, CFErrorRef *errorRef)
+-{
+-#warning TODO: FIXME
+-    return false;
+-}
+-
+-CFTypeRef CFURLCreateResourcePropertyForKeyFromBookmarkData(CFAllocatorRef allocator, CFStringRef resourcePropertyToReturn, CFDataRef bookmark)
+-{
+-#warning TODO: FIXME
+-    return NULL;
+-}
+-
+-CFDictionaryRef CFURLCreateResourcePropertiesForKeysFromBookmarkData(CFAllocatorRef allocator, CFArrayRef resourcePropertiesToReturn, CFDataRef bookmark)
+-{
+-#warning TODO: FIXME
+-    return NULL;
+-}
+-
+-CFURLRef CFURLCreateByResolvingBookmarkData(CFAllocatorRef allocator, CFDataRef bookmark, CFURLBookmarkResolutionOptions options, CFURLRef relativeToURL, CFArrayRef resourcePropertiesToInclude, Boolean* isStale, CFErrorRef* error)
+-{
+-#warning TODO: FIXME
+-    return NULL;
+-}
+-
+-CFDataRef CFURLCreateBookmarkData(CFAllocatorRef allocator, CFURLRef url, CFURLBookmarkCreationOptions options, CFArrayRef resourcePropertiesToInclude, CFURLRef relativeToURL, CFErrorRef *error)
+-{
+-#warning TODO: FIXME
+-    return NULL;
++    uintptr_t now = cacheGeneration;
++    if ((uintptr_t)objc_getAssociatedObject(url, &key) == now)
++        return;
++    _CFURLClearNonTemporaryResourceProperties([url _cfurl]);
++    objc_setAssociatedObject(url, &key, (id)now, OBJC_ASSOCIATION_ASSIGN);
+ }
+ 
+-Boolean CFURLResourceIsReachable(CFURLRef url, CFErrorRef *error)
++// The error a Create function returns is owned, the one of a method is not.
++static void handOver(CFErrorRef problem, NSError **error)
+ {
+-#warning TODO: FIXME
+-    return false;
++    [(id)problem autorelease];
++    if (problem && error)
++        *error = (NSError *)problem;
+ }
+ 
+ @implementation NSURL
+ 
+ + (NSData *)bookmarkDataWithContentsOfURL:(NSURL *)bookmarkFileURL error:(NSError **)error
+ {
+-    return [(NSData *)CFURLCreateBookmarkDataFromFile(kCFAllocatorDefault, (CFURLRef)bookmarkFileURL, (CFErrorRef *)error) autorelease];
++    CFErrorRef problem = NULL;
++    NSData *data = [(NSData *)CFURLCreateBookmarkDataFromFile(kCFAllocatorDefault, [bookmarkFileURL _cfurl], &problem) autorelease];
++    return handOver(problem, error), data;
+ }
+ 
+ + (BOOL)writeBookmarkData:(NSData *)bookmarkData toURL:(NSURL *)bookmarkFileURL options:(NSURLBookmarkFileCreationOptions)options error:(NSError **)error
+ {
+-    return CFURLWriteBookmarkDataToFile((CFDataRef)bookmarkData, (CFURLRef)bookmarkFileURL, options, (CFErrorRef *)error);
++    CFErrorRef problem = NULL;
++    BOOL ok = CFURLWriteBookmarkDataToFile((CFDataRef)bookmarkData, [bookmarkFileURL _cfurl], options, &problem);
++    return handOver(problem, error), ok;
+ }
+ 
+ + (NSDictionary *)resourceValuesForKeys:(NSArray *)keys fromBookmarkData:(NSData *)bookmarkData
+@@ -1028,7 +220,7 @@ Boolean CFURLResourceIsReachable(CFURLRef url, CFErrorRef *error)
+ 
+ + (BOOL)supportsSecureCoding
+ {
+-    return NO;
++    return YES;
+ }
+ 
+ - (id)bookmarkDataWithAliasRecord:(id)aliasRecord
+@@ -1041,7 +233,9 @@ Boolean CFURLResourceIsReachable(CFURLRef url, CFErrorRef *error)
+     [self release];
+     Boolean stale = NO;
+     CFURLRef relative = [relativeURL _cfurl];
+-    CFURLRef url = CFURLCreateByResolvingBookmarkData(kCFAllocatorDefault, (CFDataRef)bookmarkData, options, relative, NULL, &stale, (CFErrorRef *)error);
++    CFErrorRef problem = NULL;
++    CFURLRef url = CFURLCreateByResolvingBookmarkData(kCFAllocatorDefault, (CFDataRef)bookmarkData, options, relative, NULL, &stale, &problem);
++    handOver(problem, error);
+ 
+     if (isStale)
+     {
+@@ -1053,7 +247,9 @@ Boolean CFURLResourceIsReachable(CFURLRef url, CFErrorRef *error)
+ 
+ - (NSData *)bookmarkDataWithOptions:(NSURLBookmarkCreationOptions)options includingResourceValuesForKeys:(NSArray *)keys relativeToURL:(NSURL *)relativeURL error:(NSError **)error
+ {
+-    return [(NSData *)CFURLCreateBookmarkData(kCFAllocatorDefault, [self _cfurl], options, (CFArrayRef)keys, (CFURLRef)relativeURL, (CFErrorRef *)error) autorelease];
++    CFErrorRef problem = NULL;
++    NSData *data = [(NSData *)CFURLCreateBookmarkData(kCFAllocatorDefault, [self _cfurl], options, (CFArrayRef)keys, [relativeURL _cfurl], &problem) autorelease];
++    return handOver(problem, error), data;
+ }
+ 
+ - (NSURL *)filePathURL
+@@ -1093,27 +289,68 @@ Boolean CFURLResourceIsReachable(CFURLRef url, CFErrorRef *error)
+ 
+ - (BOOL)checkResourceIsReachableAndReturnError:(NSError **)error
+ {
+-    return CFURLResourceIsReachable([self _cfurl], (CFErrorRef *)error);
++    CFErrorRef problem = NULL;
++    BOOL reachable = CFURLResourceIsReachable([self _cfurl], &problem);
++    return handOver(problem, error), reachable;
+ }
+ 
+ - (BOOL)getResourceValue:(out id *)value forKey:(NSString *)key error:(out NSError **)error
+ {
+-    return CFURLCopyResourcePropertyForKey([self _cfurl], (CFStringRef)key, value, (CFErrorRef *)error);
++    refreshCache(self);
++    CFErrorRef problem = NULL;
++    id found = nil;
++    BOOL ok = CFURLCopyResourcePropertyForKey([self _cfurl], (CFStringRef)key, &found, &problem);
++    [found autorelease];
++    if (value)
++        *value = found;
++    return handOver(problem, error), ok;
+ }
+ 
+ - (NSDictionary *)resourceValuesForKeys:(NSArray *)keys error:(NSError **)error
+ {
+-    return [(NSDictionary *)CFURLCopyResourcePropertiesForKeys([self _cfurl], (CFArrayRef)keys, (CFErrorRef *)error) autorelease];
++    refreshCache(self);
++    CFErrorRef problem = NULL;
++    NSDictionary *values = [(NSDictionary *)CFURLCopyResourcePropertiesForKeys([self _cfurl], (CFArrayRef)keys, &problem) autorelease];
++    return handOver(problem, error), values;
+ }
+ 
+ - (BOOL)setResourceValue:(id)value forKey:(NSString *)key error:(NSError **)error
+ {
+-    return CFURLSetResourcePropertyForKey([self _cfurl], (CFStringRef)key, (CFTypeRef)value, (CFErrorRef *)error);
++    CFErrorRef problem = NULL;
++    BOOL ok = CFURLSetResourcePropertyForKey([self _cfurl], (CFStringRef)key, (CFTypeRef)value, &problem);
++    return handOver(problem, error), ok;
+ }
+ 
+ - (BOOL)setResourceValues:(NSDictionary *)keyedValues error:(NSError **)error
+ {
+-    return CFURLSetResourcePropertiesForKeys([self _cfurl], (CFDictionaryRef)keyedValues, (CFErrorRef *)error);
++    CFErrorRef problem = NULL;
++    BOOL ok = CFURLSetResourcePropertiesForKeys([self _cfurl], (CFDictionaryRef)keyedValues, &problem);
++    return handOver(problem, error), ok;
++}
++
++- (void)removeCachedResourceValueForKey:(NSString *)key
++{
++    CFURLClearResourcePropertyCacheForKey([self _cfurl], (CFStringRef)key);
++}
++
++- (void)removeAllCachedResourceValues
++{
++    CFURLClearResourcePropertyCache([self _cfurl]);
++}
++
++- (void)setTemporaryResourceValue:(id)value forKey:(NSString *)key
++{
++    CFURLSetTemporaryResourcePropertyForKey([self _cfurl], (CFStringRef)key, value);
++}
++
++- (BOOL)startAccessingSecurityScopedResource
++{
++    return CFURLStartAccessingSecurityScopedResource([self _cfurl]);
++}
++
++- (void)stopAccessingSecurityScopedResource
++{
++    CFURLStopAccessingSecurityScopedResource([self _cfurl]);
+ }
+ 
+ @end
