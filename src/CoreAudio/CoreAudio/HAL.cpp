@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstring>
 #include <unistd.h>
+#include <os/workgroup_private.h>
 
 static const std::vector<double> kRates = { 44100, 48000, 88200, 96000, 176400, 192000 };
 static const UInt32 kMinFrames = 16, kMaxFrames = 8192;
@@ -512,6 +513,24 @@ Device::Device(AudioObjectID id, const std::string& uid, bool aggregate, AudioOb
 {
 }
 
+Device::~Device()
+{
+	if (m_workgroup)
+		os_release(m_workgroup);
+}
+
+// With the object lock held
+os_workgroup_interval_t Device::workgroup()
+{
+	if (!m_workgroup)
+	{
+		os_workgroup_attr_s attr = OS_WORKGROUP_ATTR_INITIALIZER_DEFAULT;
+		os_workgroup_attr_set_interval_type(&attr, OS_WORKGROUP_INTERVAL_TYPE_COREAUDIO);
+		m_workgroup = os_workgroup_interval_create("com.apple.coreaudio.io", OS_CLOCK_MACH_ABSOLUTE_TIME, &attr);
+	}
+	return m_workgroup;
+}
+
 bool Device::alive() const
 {
 	return (m_output || m_input) && (!m_output || m_output->present) && (!m_input || m_input->present);
@@ -656,6 +675,11 @@ OSStatus Device::get(const Address& a, UInt32 qualifierSize, const void* qualifi
 			return out.set(AudioValueRange{ double(kMinFrames), double(kMaxFrames) });
 		case kAudioDevicePropertyIOCycleUsage:
 			return out.set(Float32(1));
+		case kAudioDevicePropertyIOThreadOSWorkgroup:
+			if (!workgroup())
+				return kAudioHardwareUnspecifiedError;
+			out.release = [](CFTypeRef o) { os_release((os_workgroup_t) o); };
+			return out.setObject((CFTypeRef) os_retain(m_workgroup));
 
 		case kAudioDevicePropertyStreamConfiguration:
 		{
@@ -973,6 +997,7 @@ OSStatus Device::ensureEngine(std::shared_ptr<IOEngine>* out)
 			c.device = m_id;
 			c.sampleRate = m_rate;
 			c.frames = m_frames;
+			c.workgroup = workgroup();
 			if (m_output)
 			{
 				c.sink = m_output->name;

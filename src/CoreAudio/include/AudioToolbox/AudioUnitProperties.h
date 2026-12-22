@@ -486,7 +486,8 @@ enum {
  kAudioOutputUnitProperty_StartTime = 2004,
  kAudioOutputUnitProperty_SetInputCallback = 2005,
  kAudioOutputUnitProperty_HasIO = 2006,
- kAudioOutputUnitProperty_StartTimestampsAtZero = 2007
+ kAudioOutputUnitProperty_StartTimestampsAtZero = 2007,
+ kAudioOutputUnitProperty_OSWorkgroup = 2015
 };
 
 

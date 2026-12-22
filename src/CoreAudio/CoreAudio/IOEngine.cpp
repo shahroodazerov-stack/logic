@@ -37,9 +37,15 @@ IOEngine::IOEngine(const IOConfig& config, std::function<void(IOEngine*, Event)>
 	m_mixBuffer.resize(m_outBuffer.size());
 	m_inBuffer.resize(config.frames * config.inputChannels);
 	m_ring.resize(m_inBuffer.size() * kRingCycles);
+	if (m_config.workgroup)
+		os_retain(m_config.workgroup);
 }
 
-IOEngine::~IOEngine() = default;
+IOEngine::~IOEngine()
+{
+	if (m_config.workgroup)
+		os_release(m_config.workgroup);
+}
 
 OSStatus IOEngine::open()
 {
@@ -122,6 +128,8 @@ pa_stream* IOEngine::makeStream(bool input)
 
 void IOEngine::ready()
 {
+	if (m_config.workgroup && !m_member)
+		m_member = os_workgroup_join(m_config.workgroup, &m_joined) == 0;
 	if (m_config.inputChannels)
 		m_in = makeStream(true);
 	if (m_config.outputChannels)
@@ -132,6 +140,9 @@ void IOEngine::ready()
 
 void IOEngine::disconnected()
 {
+	if (m_member)
+		os_workgroup_leave(m_config.workgroup, &m_joined);
+	m_member = false;
 	for (pa_stream** s : { &m_out, &m_in })
 	{
 		if (!*s)
@@ -355,6 +366,9 @@ void IOEngine::cycle()
 	now.mHostTime = begin;
 	now.mFlags |= kAudioTimeStampHostTimeValid;
 
+	const double budget = frames / m_config.sampleRate * AudioGetHostClockFrequency();
+	const bool interval = m_member && os_workgroup_interval_start(m_config.workgroup, begin, begin + UInt64(budget), nullptr) == 0;
+
 	// A procedure may start or stop itself or others, so walk a copy.
 	m_calling.assign(m_procs.begin(), m_procs.end());
 	for (const IOProcEntry& e : m_calling)
@@ -379,7 +393,8 @@ void IOEngine::cycle()
 
 	m_frame += frames;
 	m_stats.cycles++;
-	const double budget = frames / m_config.sampleRate * AudioGetHostClockFrequency();
+	if (interval)
+		(void) !os_workgroup_interval_finish(m_config.workgroup, nullptr);
 	if (AudioGetCurrentHostTime() - begin > budget)
 	{
 		m_stats.overloads++;

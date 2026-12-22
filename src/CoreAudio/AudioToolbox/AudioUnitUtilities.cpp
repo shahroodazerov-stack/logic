@@ -27,6 +27,8 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <memory>
 #include <mutex>
 #include <vector>
+#include <AudioToolbox/AudioWorkInterval.h>
+#include <os/workgroup_private.h>
 
 // Changes are posted to all listeners of the process that asked for them, except for the one
 // that made them, and delivered on the listener's run loop or queue.
@@ -490,4 +492,14 @@ char* AUParameterFormatValue(Float64 value, const AudioUnitParameter* parameter,
 		places = std::max(0, int(digits) - 1 - int(std::floor(std::log10(std::fabs(value)))));
 	snprintf(buffer, 32, "%.*f", std::min(places, 15), value);
 	return buffer;
+}
+
+os_workgroup_interval_t AudioWorkIntervalCreate(const char* name, os_clockid_t clock, os_workgroup_attr_t attr)
+{
+	os_workgroup_attr_s own = OS_WORKGROUP_ATTR_INITIALIZER_DEFAULT;
+	if (attr)
+		own = *attr;
+	if (os_workgroup_attr_set_interval_type(&own, OS_WORKGROUP_INTERVAL_TYPE_AUDIO_CLIENT) != 0)
+		return nullptr;
+	return os_workgroup_interval_create(name, clock, &own);
 }

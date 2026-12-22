@@ -110,6 +110,7 @@ enum
     kAudioDevicePropertyBufferFrameSizeRange            = 'fsz#',
     kAudioDevicePropertyUsesVariableBufferFrameSizes    = 'vfsz',
     kAudioDevicePropertyIOCycleUsage                    = 'ncyc',
+    kAudioDevicePropertyIOThreadOSWorkgroup             = 'oswg',
     kAudioDevicePropertyStreamConfiguration             = 'slay',
     kAudioDevicePropertyIOProcStreamUsage               = 'suse',
     kAudioDevicePropertyActualSampleRate                = 'asrt',

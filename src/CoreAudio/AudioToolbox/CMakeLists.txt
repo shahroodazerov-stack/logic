@@ -1,6 +1,8 @@
 project(AudioToolbox)
 
 include_directories(BEFORE ${CMAKE_CURRENT_BINARY_DIR})
+# <os/workgroup_private.h>, behind the public headers
+include_directories(AFTER ${CMAKE_SOURCE_DIR}/src/external/libdispatch)
 include_directories(
 	${CMAKE_CURRENT_SOURCE_DIR}/../include
 	${CMAKE_CURRENT_SOURCE_DIR}/../include/AudioToolbox

@@ -1,8 +1,12 @@
-/* LINK: CoreAudio CoreFoundation */
+/* LINK: CoreAudio AudioToolbox CoreFoundation */
 /* CoreAudio's hardware layer against a PulseAudio server that has a null sink
  * "loop" whose monitor feeds the source "loopin" (see linux_gates.py). What
  * is played must come back, on the same channel at the same sample time. */
 #include "check.h"
+#include <AudioToolbox/AudioWorkInterval.h>
+#include <errno.h>
+#include <mach/mach_time.h>
+#include <pthread.h>
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
@@ -336,6 +340,50 @@ static void aggregate_devices(void)
 }
 
 /* linux_gates.py unloads and reloads the source while this case runs. */
+/* Render threads of an application work with the I/O thread as one group; os/workgroup.h */
+struct grouped { os_workgroup_t group; _Atomic int calls, already; };
+static OSStatus grouped_proc(AudioObjectID d, const AudioTimeStamp *now, const AudioBufferList *in, const AudioTimeStamp *it, AudioBufferList *out, const AudioTimeStamp *ot, void *p)
+{
+	struct grouped *g = p; os_workgroup_join_token_s token;
+	if (os_workgroup_join(g->group, &token) == EALREADY) atomic_fetch_add(&g->already, 1);
+	atomic_fetch_add(&g->calls, 1);
+	return 0;
+}
+static void *group_member(void *p)
+{
+	os_workgroup_join_token_s token, other;
+	if (os_workgroup_join(p, &token) != 0) return "join";
+	if (os_workgroup_join(p, &other) != EALREADY) return "join twice";
+	os_workgroup_leave(p, &token);
+	return NULL;
+}
+static void workgroups(void)
+{
+	const AudioObjectID out = get32(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal);
+	struct grouped g = {0}; UInt32 size = sizeof(g.group); AudioDeviceIOProcID p; pthread_t t; void *problem;
+	CHECK_EQ(AudioObjectGetPropertyData(out, GLOBAL(kAudioDevicePropertyIOThreadOSWorkgroup), 0, NULL, &size, &g.group), 0);
+	CHECK(g.group && size == sizeof(g.group));
+	CHECK_EQ(AudioDeviceCreateIOProcID(out, grouped_proc, &g, &p), 0); CHECK_EQ(AudioDeviceStart(out, p), 0);
+	CHECK(wait_for(&g.calls, 10), "called"); CHECK_EQ(atomic_load(&g.already), atomic_load(&g.calls));	/* the I/O thread is a member */
+	for (int i = 0; i < 3; i++) { pthread_create(&t, NULL, group_member, g.group); pthread_join(t, &problem); CHECK(!problem, "%s", (char *) problem); }
+	CHECK_EQ(os_workgroup_max_parallel_threads(g.group, NULL), sysconf(_SC_NPROCESSORS_ONLN));
+	CHECK_EQ(AudioDeviceStop(out, p), 0); AudioDeviceDestroyIOProcID(out, p); os_release(g.group);
+
+	os_workgroup_interval_t own = AudioWorkIntervalCreate("own", OS_CLOCK_MACH_ABSOLUTE_TIME, NULL);
+	os_workgroup_join_token_s token; const uint64_t now = mach_absolute_time();
+	CHECK(own != NULL); CHECK_EQ(os_workgroup_join((os_workgroup_t) own, &token), 0);
+	CHECK_EQ(os_workgroup_interval_finish(own, NULL), EINVAL);	/* not started */
+	CHECK_EQ(os_workgroup_interval_start(own, now, now - 1, NULL), EINVAL);
+	CHECK_EQ(os_workgroup_interval_start(own, now, now + 1000000, NULL), 0);
+	CHECK(os_workgroup_interval_start(own, now, now + 1000000, NULL) != 0);	/* already started */
+	CHECK_EQ(os_workgroup_interval_update(own, now + 2000000, NULL), 0);
+	CHECK_EQ(os_workgroup_interval_finish(own, NULL), 0);
+	os_workgroup_leave((os_workgroup_t) own, &token);
+	os_workgroup_cancel((os_workgroup_t) own); CHECK(os_workgroup_testcancel((os_workgroup_t) own));
+	CHECK_EQ(os_workgroup_join((os_workgroup_t) own, &token), EINVAL);
+	os_release(own);
+}
+
 static void hotplug(void)
 {
 	const AudioObjectID in = device("PulseAudio:Source:loopin"); struct heard alive = {0}, list = {0}, stopped = {0}; struct meter m = {0}; AudioDeviceIOProcID p;
@@ -354,7 +402,7 @@ static void hotplug(void)
 int main(int argc, char **argv)
 {
 	CASE(host_clock); CASE(enumeration); CASE(errors); CASE(formats); CASE(duplex_loopback); CASE(duplex_other_rates); CASE(clients_are_mixed);
-	CASE(stop_inside_callback); CASE(start_at_time); CASE(hundred_cycles); CASE(notifications); CASE(volume_and_mute); CASE(aggregate_devices);
+	CASE(stop_inside_callback); CASE(start_at_time); CASE(hundred_cycles); CASE(notifications); CASE(volume_and_mute); CASE(aggregate_devices); CASE(workgroups);
 	if (argc > 1 && !strcmp(argv[1], "hotplug")) CASE(hotplug);
 	return CHECK_DONE();
 }

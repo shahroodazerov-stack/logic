@@ -23,6 +23,7 @@
 #include "Timeline.h"
 #include <CoreAudio/AudioHardware.h>
 #include <vector>
+#include <os/workgroup.h>
 
 struct IOConfig
 {
@@ -32,6 +33,7 @@ struct IOConfig
 	pa_channel_map outputMap = {}, inputMap = {};
 	double sampleRate = 48000;
 	UInt32 frames = 512;		// per I/O cycle
+	os_workgroup_interval_t workgroup = nullptr;	// joined by the I/O thread; may be null
 };
 
 struct IOProcEntry
@@ -110,6 +112,8 @@ private:
 	double m_frame = 0;		// sample time of the next cycle
 	Timeline m_outLine, m_inLine;	// m_inLine is in capture positions
 	IOStatistics m_stats = {};
+	os_workgroup_join_token_s m_joined = {};
+	bool m_member = false;
 };
 
 #endif

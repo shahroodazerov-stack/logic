@@ -39,11 +39,12 @@ struct Value
 	size_t unit = 0;		// element size of an array, which may be returned in part
 	void* inOut = nullptr;		// caller's buffer, for properties that also read it
 	UInt32 inOutSize = 0;
+	void (*release)(CFTypeRef) = CFRelease;
 	CFTypeRef object = nullptr;	// owned; handed to the caller, who releases it
 
 	Value() = default;
 	Value(const Value&) = delete;
-	~Value() { if (object) CFRelease(object); }
+	~Value() { if (object) release(object); }
 
 	template <typename T> OSStatus set(const T& v)
 	{
@@ -143,6 +144,7 @@ class Device : public Object
 public:
 	// An aggregate combines the output of one device with the input of another.
 	Device(AudioObjectID id, const std::string& uid, bool aggregate, AudioObjectID outputStream, AudioObjectID inputStream);
+	~Device();
 
 	OSStatus get(const Address& a, UInt32 qualifierSize, const void* qualifier, Value& out) override;
 	bool settable(const Address& a) override;
@@ -195,6 +197,8 @@ private:
 	std::map<AudioDeviceIOProcID, Proc> m_procs;
 	uintptr_t m_nextProc = 1;
 	std::shared_ptr<IOEngine> m_engine;
+	os_workgroup_interval_t m_workgroup = nullptr;	// of the I/O thread, whichever engine runs it
+	os_workgroup_interval_t workgroup();
 };
 
 // Keeps the device list in step with the PulseAudio server.

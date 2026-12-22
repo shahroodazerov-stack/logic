@@ -17,6 +17,7 @@ You should have received a copy of the GNU General Public License
 along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <os/workgroup.h>
 #include "AUHAL.h"
 #include <algorithm>
 #include <mutex>
@@ -717,6 +718,10 @@ OSStatus AUHAL::GetPropertyInfo(AudioUnitPropertyID inID, AudioUnitScope inScope
 			outDataSize = sizeof(UInt32);
 			outWritable = true;
 			return noErr;
+		case kAudioOutputUnitProperty_OSWorkgroup:
+			outDataSize = sizeof(os_workgroup_t);
+			outWritable = false;
+			return m_device != kAudioObjectUnknown ? noErr : kAudioUnitErr_InvalidPropertyValue;
 	}
 	if (isDeviceProperty(inID) && m_device != kAudioObjectUnknown)
 	{
@@ -770,6 +775,12 @@ OSStatus AUHAL::GetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope, Au
 		case kAudioOutputUnitProperty_StartTimestampsAtZero:
 			*(UInt32*) outData = m_startAtZero;
 			return noErr;
+		case kAudioOutputUnitProperty_OSWorkgroup:	// the caller releases it
+		{
+			const AudioObjectPropertyAddress address = { kAudioDevicePropertyIOThreadOSWorkgroup, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMaster };
+			UInt32 size = sizeof(os_workgroup_t);
+			return AudioObjectGetPropertyData(m_device, &address, 0, nullptr, &size, outData);
+		}
 	}
 	if (isDeviceProperty(inID) && m_device != kAudioObjectUnknown)
 	{
@@ -878,6 +889,7 @@ OSStatus AUHAL::SetProperty(AudioUnitPropertyID inID, AudioUnitScope inScope, Au
 			m_startAtZero = *(const UInt32*) inData != 0;
 			return noErr;
 		case kAudioOutputUnitProperty_HasIO:
+		case kAudioOutputUnitProperty_OSWorkgroup:
 		case kAudioOutputUnitProperty_IsRunning:
 			return kAudioUnitErr_PropertyNotWritable;
 		case kAudioUnitProperty_SetRenderCallback:
