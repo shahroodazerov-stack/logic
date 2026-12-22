@@ -70,6 +70,596 @@
 			<key>version</key>
 			<integer>1</integer>
 		</dict>
+		<dict>
+			<key>description</key>
+			<string>Sample rate, channel and sample format converter</string>
+			<key>factoryFunction</key>
+			<string>ConverterUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUConverter</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>conv</string>
+			<key>tags</key>
+			<array>
+				<string>Format Converter</string>
+			</array>
+			<key>type</key>
+			<string>aufc</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Output unit that is rendered by its client instead of a device</string>
+			<key>factoryFunction</key>
+			<string>GenericOutputUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: GenericOutput</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>genr</string>
+			<key>tags</key>
+			<array>
+				<string>Output</string>
+			</array>
+			<key>type</key>
+			<string>auou</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Changes playback rate and pitch together</string>
+			<key>factoryFunction</key>
+			<string>VarispeedUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUVarispeed</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>vari</string>
+			<key>tags</key>
+			<array>
+				<string>Format Converter</string>
+				<string>Time/Pitch</string>
+			</array>
+			<key>type</key>
+			<string>aufc</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Changes playback rate and pitch independently</string>
+			<key>factoryFunction</key>
+			<string>NewTimePitchUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUNewPitch</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>nutp</string>
+			<key>tags</key>
+			<array>
+				<string>Format Converter</string>
+				<string>Time/Pitch</string>
+			</array>
+			<key>type</key>
+			<string>aufc</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Changes playback rate and pitch independently, with a blend of the original</string>
+			<key>factoryFunction</key>
+			<string>TimePitchUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUPitch</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>tmpt</string>
+			<key>tags</key>
+			<array>
+				<string>Format Converter</string>
+				<string>Time/Pitch</string>
+			</array>
+			<key>type</key>
+			<string>aufc</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Mixes mono and stereo inputs to a stereo output</string>
+			<key>factoryFunction</key>
+			<string>StereoMixerUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUMixer</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>smxr</string>
+			<key>tags</key>
+			<array>
+				<string>Mixer</string>
+			</array>
+			<key>type</key>
+			<string>aumx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Mixes any number of inputs to one output</string>
+			<key>factoryFunction</key>
+			<string>MultiChannelMixerUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUMultiChannelMixer</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>mcmx</string>
+			<key>tags</key>
+			<array>
+				<string>Mixer</string>
+			</array>
+			<key>type</key>
+			<string>aumx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Mixes any input channel to any output channel</string>
+			<key>factoryFunction</key>
+			<string>MatrixMixerUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUMatrixMixer</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>mxmx</string>
+			<key>tags</key>
+			<array>
+				<string>Mixer</string>
+			</array>
+			<key>type</key>
+			<string>aumx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Merges the channels of two inputs</string>
+			<key>factoryFunction</key>
+			<string>MergerUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUMerger</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>merg</string>
+			<key>tags</key>
+			<array>
+				<string>Format Converter</string>
+			</array>
+			<key>type</key>
+			<string>aufc</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Sends one input to two outputs</string>
+			<key>factoryFunction</key>
+			<string>SplitterUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUSplitter</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>splt</string>
+			<key>tags</key>
+			<array>
+				<string>Format Converter</string>
+			</array>
+			<key>type</key>
+			<string>aufc</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Sends one input to any number of outputs</string>
+			<key>factoryFunction</key>
+			<string>MultiSplitterUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUMultiSplitter</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>mspl</string>
+			<key>tags</key>
+			<array>
+				<string>Format Converter</string>
+			</array>
+			<key>type</key>
+			<string>aufc</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Resonant low pass filter</string>
+			<key>factoryFunction</key>
+			<string>LowPassUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AULowpass</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>lpas</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>EQ</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Resonant high pass filter</string>
+			<key>factoryFunction</key>
+			<string>HighPassUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUHipass</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>hpas</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>EQ</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Band pass filter</string>
+			<key>factoryFunction</key>
+			<string>BandPassUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUBandpass</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>bpas</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>EQ</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>High shelf filter</string>
+			<key>factoryFunction</key>
+			<string>HighShelfUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUHighShelfFilter</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>hshf</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>EQ</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Low shelf filter</string>
+			<key>factoryFunction</key>
+			<string>LowShelfUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AULowShelfFilter</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>lshf</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>EQ</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Parametric equalizer with one band</string>
+			<key>factoryFunction</key>
+			<string>ParametricEQUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUParametricEQ</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>pmeq</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>EQ</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Graphic equalizer with 10 or 31 bands</string>
+			<key>factoryFunction</key>
+			<string>GraphicEQUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUGraphicEQ</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>greq</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>EQ</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Equalizer with up to 16 bands of any type</string>
+			<key>factoryFunction</key>
+			<string>NBandEQUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUNBandEQ</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>nbeq</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>EQ</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Delay with feedback</string>
+			<key>factoryFunction</key>
+			<string>DelayUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUDelay</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>dely</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>Delay</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Look-ahead peak limiter</string>
+			<key>factoryFunction</key>
+			<string>PeakLimiterUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUPeakLimiter</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>lmtr</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>Dynamics Processor</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Compressor and expander</string>
+			<key>factoryFunction</key>
+			<string>DynamicsProcessorUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUDynamicsProcessor</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>dcmp</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>Dynamics Processor</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Compressor with four bands</string>
+			<key>factoryFunction</key>
+			<string>MultiBandCompressorUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUMultibandCompressor</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>mcmp</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>Dynamics Processor</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Delay, decimation, ring modulation and polynomial distortion</string>
+			<key>factoryFunction</key>
+			<string>DistortionUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUDistortion</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>dist</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>Distortion</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Reverberator</string>
+			<key>factoryFunction</key>
+			<string>Reverb2UnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUReverb2</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>rvb2</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>Reverb</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Reverberator with separate small and large rooms</string>
+			<key>factoryFunction</key>
+			<string>MatrixReverbUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUMatrixReverb</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>mrev</string>
+			<key>tags</key>
+			<array>
+				<string>Effect</string>
+				<string>Reverb</string>
+			</array>
+			<key>type</key>
+			<string>aufx</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>CoreAudio</string>

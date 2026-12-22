@@ -2101,6 +2101,7 @@ OSStatus			AUBase::RestoreState(	CFPropertyListRef	plist)
 
 // fourth step -> restore the state of all of the parameters for each scope and element	
 	CFDataRef data = reinterpret_cast<CFDataRef>(CFDictionaryGetValue (dict, kDataString));
+	if (data != NULL && CFGetTypeID(data) != CFDataGetTypeID()) return kAudioUnitErr_InvalidPropertyValue;
 	if (data != NULL) 
 	{
 		const UInt8 *p, *pend;
@@ -2112,6 +2113,9 @@ OSStatus			AUBase::RestoreState(	CFPropertyListRef	plist)
 		//	if (p >= pend) return noErr; 
 	
 		while (p < pend) {
+            // scope, element and number of parameters, then the parameters themselves
+            if (pend - p < 12 || CFSwapInt32BigToHost(((UInt32 *)p)[2]) > size_t(pend - p - 12) / 8)
+                return kAudioUnitErr_InvalidPropertyValue;
             UInt32 scopeIdx = CFSwapInt32BigToHost(*(UInt32 *)p);
             p += sizeof(UInt32);
             

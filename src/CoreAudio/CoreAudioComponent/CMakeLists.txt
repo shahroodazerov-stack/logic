@@ -2,12 +2,12 @@ project(CoreAudioComponent)
 include(darling_bundle)
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden")
-add_definitions(-DCA_BASIC_AU_FEATURES=1)
 include_directories(BEFORE ${CMAKE_CURRENT_BINARY_DIR})
 
 include_directories(
 	${CMAKE_CURRENT_SOURCE_DIR}/PublicUtility
 	${CMAKE_CURRENT_SOURCE_DIR}/AUPublic/AUBase
+	${CMAKE_CURRENT_SOURCE_DIR}/AUPublic/OtherBases
 	${CMAKE_CURRENT_SOURCE_DIR}/AUPublic/Utility
 )
 
@@ -27,13 +27,18 @@ set(component_sources
 	PublicUtility/CAStreamBasicDescription.cpp
 	PublicUtility/CAHostTimeBase.cpp
 	PublicUtility/CAVectorUnit.cpp
+	AUPublic/OtherBases/AUEffectBase.cpp
+	AUPublic/OtherBases/AUOutputBase.cpp
 	AUHAL.cpp
-	SystemOutputAU.cpp
-	DefaultOutputAU.cpp
+	Converters.cpp
+	Effects.cpp
+	Mixers.cpp
+	UnitSupport.cpp
 )
 
 add_darling_bundle(CoreAudioComponent "" ${component_sources})
 target_link_libraries(CoreAudioComponent
+	Accelerate
 	AudioToolbox
 	CoreAudio
 	cxx
