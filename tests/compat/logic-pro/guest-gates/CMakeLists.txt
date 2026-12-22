@@ -15,6 +15,7 @@ foreach(source ${sources} ${DARLING_EXTRA_GUEST_TESTS})
 		separate_arguments(libraries UNIX_COMMAND "${CMAKE_MATCH_1}")
 		add_darling_executable(guest_${name} ${source})
 		target_link_libraries(guest_${name} ${libraries})
+		target_compile_options(guest_${name} PRIVATE $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration>)
 		set_target_properties(guest_${name} PROPERTIES
 			OUTPUT_NAME ${name}
 			CXX_STANDARD 17

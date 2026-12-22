@@ -14,7 +14,7 @@ set(audiotoolbox_sources
 	Codec.cpp
 	PCM.cpp
 	AudioFile.cpp
-#	AudioQueue.cpp
+	AudioQueue.cpp
 	AudioServices.cpp
 	AUGraph.cpp
 	AudioComponent.mm
