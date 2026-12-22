@@ -32,6 +32,22 @@
 #error Unknown architecture
 #endif
 
+/* Darwin extensions: powers of ten, and functions of x times pi */
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern float __exp10f(float);
+extern double __exp10(double);
+extern float __cospif(float);
+extern double __cospi(double);
+extern float __sinpif(float);
+extern double __sinpi(double);
+extern float __tanpif(float);
+extern double __tanpi(double);
+#ifdef __cplusplus
+}
+#endif
+
 struct __float2 { float __sinval; float __cosval; };
 struct __double2 { double __sinval; double __cosval; };
 

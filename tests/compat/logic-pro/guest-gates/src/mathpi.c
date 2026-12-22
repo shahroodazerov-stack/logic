@@ -36,4 +36,17 @@ static void exact(void)
 	CHECK(signbit(__sinpi(-0.0)) && !signbit(__sinpi(0.0)));
 	CHECK(isnan(__sinpi(NAN)) && isnan(__cospi(INFINITY)) && isnan(__sinpif(INFINITY)));
 }
-int main(void) { CASE(paired); CASE(exact); return CHECK_DONE(); }
+static void powers_of_ten(void)
+{
+	/* volatile: not to be computed by the compiler */
+	volatile double x = 0;
+	volatile float f = 0;
+	for (x = -20; x <= 20; x++)
+		CHECK_NEAR(__exp10(x) / pow(10, x), 1, 1e-15);
+	x = 3; CHECK_NEAR(__exp10(x), 1000, 0);
+	x = 0.5; CHECK_NEAR(__exp10(x), 3.1622776601683795, 1e-15);
+	x = 400; CHECK(isinf(__exp10(x)));
+	f = -1; CHECK_NEAR(__exp10f(f), 0.1f, 1e-8);
+}
+
+int main(void) { CASE(paired); CASE(exact); CASE(powers_of_ten); return CHECK_DONE(); }
