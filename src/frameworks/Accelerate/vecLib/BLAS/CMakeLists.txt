@@ -13,7 +13,6 @@ list(APPEND NETLIB_SOURCES ${NETLIB}/cblas_runtime.c ${NETLIB}/f2c_runtime.c)
 set_source_files_properties(${NETLIB_SOURCES} PROPERTIES COMPILE_FLAGS "-w -DADD_")
 
 add_darling_library(BLAS SHARED
-    src/BLAS.c
     ${NETLIB_SOURCES}
 )
 set_property(TARGET BLAS APPEND_STRING PROPERTY

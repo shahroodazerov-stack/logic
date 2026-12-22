@@ -17,63 +17,15 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+/* xLASD9 left LAPACK after release 3.1.1. It is xLASD8 with DIFL and DIFR
+ * sharing one leading dimension. */
+#include <f2c.h>
+#include <clapack.h>
 
-#include <LAPACK/LAPACK.h>
-#include <stdlib.h>
-#include <stdio.h>
-
-static int verbose = 0;
-
-__attribute__((constructor))
-static void initme(void) {
-    verbose = getenv("STUB_VERBOSE") != NULL;
-}
-
-void* DLASD9(void)
-{
-    if (verbose) puts("STUB: DLASD9 called");
-    return NULL;
-}
-
-void* DLASD9_(void)
-{
-    if (verbose) puts("STUB: DLASD9_ called");
-    return NULL;
-}
-
-void* SLASD9(void)
-{
-    if (verbose) puts("STUB: SLASD9 called");
-    return NULL;
-}
-
-void* SLASD9_(void)
-{
-    if (verbose) puts("STUB: SLASD9_ called");
-    return NULL;
-}
-
-void* dlasd9(void)
-{
-    if (verbose) puts("STUB: dlasd9 called");
-    return NULL;
-}
-
-void* dlasd9_(void)
-{
-    if (verbose) puts("STUB: dlasd9_ called");
-    return NULL;
-}
-
-void* slasd9(void)
-{
-    if (verbose) puts("STUB: slasd9 called");
-    return NULL;
-}
-
-void* slasd9_(void)
-{
-    if (verbose) puts("STUB: slasd9_ called");
-    return NULL;
-}
-
+#define LASD9(name, base, T) \
+	int name##_(integer *icompq, integer *ldu, integer *k, T *d, T *z, T *vf, T *vl, T *difl, T *difr, T *dsigma, T *work, integer *info) \
+	{ \
+		return base(icompq, k, d, z, vf, vl, difl, difr, ldu, dsigma, work, info); \
+	}
+LASD9(slasd9, slasd8_, real)
+LASD9(dlasd9, dlasd8_, doublereal)

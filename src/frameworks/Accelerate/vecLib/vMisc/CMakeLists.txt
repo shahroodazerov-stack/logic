@@ -5,7 +5,8 @@ set(DYLIB_COMPAT_VERSION "1.0.0")
 set(DYLIB_CURRENT_VERSION "671.250.4")
 
 add_darling_library(vMisc SHARED
-    src/libvMisc.c
+    src/vInteger.c
+    src/vectorOps.c
     src/vForce.c
 )
 set_property(TARGET vMisc PROPERTY DYLIB_INSTALL_NAME ${DYLIB_INSTALL_NAME})

@@ -711,6 +711,19 @@ void cblas_zher2k(CBLAS_LAYOUT layout, CBLAS_UPLO Uplo,
 void cblas_xerbla(CBLAS_INT p, const char *rout, const char *form, ...);
 int cblas_errprn(CBLAS_INT ierr, CBLAS_INT info, char *form, ...);
 
+/* Fixed-size products of row-major matrices: z = x * y. z must not overlap x or y. */
+typedef float __cblas_vFloat __attribute__((__vector_size__(16), __may_alias__));
+#define __CBLAS_SMALL(P, T, n) \
+	void P##MultMatMat_##n##x##n(const T *x, const T *y, T *z); \
+	void P##MultMatVec_##n##x##n(const T *x, const T *y, T *z); \
+	void P##MultVecMat_##n##x##n(const T *x, const T *y, T *z);
+#define __CBLAS_SMALL_SIZES(P, T) __CBLAS_SMALL(P, T, 4) __CBLAS_SMALL(P, T, 8) __CBLAS_SMALL(P, T, 16) __CBLAS_SMALL(P, T, 32)
+__CBLAS_SMALL_SIZES(v, __cblas_vFloat)
+__CBLAS_SMALL_SIZES(s, float)
+__CBLAS_SMALL_SIZES(d, double)
+#undef __CBLAS_SMALL_SIZES
+#undef __CBLAS_SMALL
+
 /* vecLib additions to the reference interface. */
 typedef void (*BLASParamErrorProc)(const char *funcName, const char *paramName, const int *paramPos, const int *paramValue);
 void SetBLASParamErrorProc(BLASParamErrorProc ErrorProc);

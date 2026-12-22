@@ -26,6 +26,7 @@
 #include "cblas.h"
 #include "clapack.h"
 #include "BNNS.h"
+#include "Quadrature.h"
 
 
 #endif
