@@ -4,18 +4,21 @@
 # with tools/compat/logic-pro/linux_gates.py. They are not installed.
 #
 # Every source whose first line is "LINK: <libraries>" in a comment is one
-# program, named after the file.
+# program, named after the file. A second line "FLAGS: <options>" adds compiler
+# options.
 include(darling_exe)
 
 file(GLOB sources CONFIGURE_DEPENDS src/*.c src/*.cpp src/*.m src/*.mm)
 foreach(source ${sources} ${DARLING_EXTRA_GUEST_TESTS})
-	file(STRINGS ${source} first LIMIT_COUNT 1)
+	file(STRINGS ${source} first LIMIT_COUNT 2)
 	if (first MATCHES "LINK:([^*]*)")
 		get_filename_component(name ${source} NAME_WE)
 		separate_arguments(libraries UNIX_COMMAND "${CMAKE_MATCH_1}")
+		string(REGEX MATCH "FLAGS:([^*]*)" flags "${first}")
+		separate_arguments(flags UNIX_COMMAND "${CMAKE_MATCH_1}")
 		add_darling_executable(guest_${name} ${source})
 		target_link_libraries(guest_${name} ${libraries})
-		target_compile_options(guest_${name} PRIVATE $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration>)
+		target_compile_options(guest_${name} PRIVATE ${flags} $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration>)
 		set_target_properties(guest_${name} PROPERTIES
 			OUTPUT_NAME ${name}
 			CXX_STANDARD 17

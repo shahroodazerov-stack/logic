@@ -250,8 +250,62 @@ static void archiver(void)
 	THROWS(NSInvalidArgumentException, [[[NSArchiver alloc] initForWritingWithMutableData:[NSMutableData data]] encodeValueOfObjCType:@encode(NSUInteger) at:&huge]);
 }
 
+@interface Later : NSOperation { BOOL running, done; } @end
+@implementation Later
+- (BOOL)isAsynchronous { return YES; } - (BOOL)isExecuting { return running; } - (BOOL)isFinished { return done; }
+- (void)start
+{
+	[self willChangeValueForKey:@"isExecuting"]; running = YES; [self didChangeValueForKey:@"isExecuting"];
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{
+		[self willChangeValueForKey:@"isExecuting"]; [self willChangeValueForKey:@"isFinished"]; running = NO; done = YES;
+		[self didChangeValueForKey:@"isExecuting"]; [self didChangeValueForKey:@"isFinished"];
+	});
+}
+@end
+@interface KeyLog : NSObject { @public NSMutableArray *keys; } @end
+@implementation KeyLog - (id)init { keys = [NSMutableArray new]; return self; } - (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)c context:(void *)x { @synchronized (self) { [keys addObject:k]; } } @end
+@interface Calc : NSObject @end
+@implementation Calc - (int)half:(NSNumber *)n { return [n intValue] / 2; } - (void)nothing {} - (id)fail { [NSException raise:@"Calc" format:@"no"]; return nil; } @end
+
+static void operations(void)
+{
+	NSOperationQueue *q = [NSOperationQueue new]; NSMutableArray *order = [NSMutableArray array];
+	void (^note)(id) = ^(id x) { @synchronized (order) { [order addObject:x]; } };
+	q.maxConcurrentOperationCount = 1; q.suspended = YES;
+	NSArray *priorities = @[@(NSOperationQueuePriorityLow), @(NSOperationQueuePriorityNormal), @(NSOperationQueuePriorityVeryHigh), @(NSOperationQueuePriorityNormal), @(NSOperationQueuePriorityVeryLow), @(NSOperationQueuePriorityHigh)];
+	for (NSUInteger i = 0; i < 6; i++) { NSBlockOperation *o = [NSBlockOperation blockOperationWithBlock:^{ note(@(i)); }]; o.queuePriority = [priorities[i] integerValue]; [q addOperation:o]; }
+	EQ(q.operationCount, 6); usleep(20000); EQ(order.count, 0); q.suspended = NO; [q waitUntilAllOperationsAreFinished];
+	SAME(order, (@[@2, @5, @1, @3, @0, @4])); EQ(q.operationCount, 0);
+
+	[order removeAllObjects]; q.maxConcurrentOperationCount = NSOperationQueueDefaultMaxConcurrentOperationCount;
+	for (int i = 0; i < 20; i++) [q addOperationWithBlock:^{ usleep(1000); note(@0); }];
+	[q addBarrierBlock:^{ note(@1); }];
+	for (int i = 0; i < 20; i++) [q addOperationWithBlock:^{ note(@2); }];
+	[q waitUntilAllOperationsAreFinished]; EQ(order.count, 41); EQ([order indexOfObject:@1], 20);
+
+	Later *later = [Later new]; KeyLog *log = [KeyLog new]; __block int completed = 0; dispatch_semaphore_t ended = dispatch_semaphore_create(0);
+	[later addObserver:log forKeyPath:@"isFinished" options:0 context:NULL]; [later addObserver:log forKeyPath:@"executing" options:0 context:NULL];
+	later.completionBlock = ^{ completed++; dispatch_semaphore_signal(ended); };
+	NSBlockOperation *after = [NSBlockOperation blockOperationWithBlock:^{ note(later.finished ? @"after" : @"early"); }]; [after addDependency:later]; OK(!after.ready && later.ready);
+	[q addOperations:@[after, later] waitUntilFinished:YES]; SAME(order.lastObject, @"after");
+	EQ(dispatch_semaphore_wait(ended, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)), 0); EQ(completed, 1); SAME(log->keys, (@[@"executing", @"executing", @"isFinished"]));
+	[later removeObserver:log forKeyPath:@"isFinished"]; [later removeObserver:log forKeyPath:@"executing"];
+
+	NSOperation *never = [NSOperation new]; __block int ran = 0; NSBlockOperation *held = [NSBlockOperation blockOperationWithBlock:^{ ran++; }]; [held addDependency:never]; [q addOperation:held];
+	THROWS(NSInvalidArgumentException, [q addOperation:held]); usleep(20000); OK(!held.finished); SAME(q.operations, @[held]); [held cancel]; [held waitUntilFinished]; OK(held.finished && held.cancelled && ran == 0);
+	THROWS(NSInvalidArgumentException, [q addOperation:held]); held = [NSBlockOperation blockOperationWithBlock:^{ ran++; }]; [held addDependency:never]; THROWS(NSInvalidArgumentException, [held start]); [held removeDependency:never]; [held start]; EQ(ran, 1); THROWS(NSInvalidArgumentException, [held addExecutionBlock:^{}]);
+
+	Calc *calc = [Calc new]; NSInvocationOperation *half = [[NSInvocationOperation alloc] initWithTarget:calc selector:@selector(half:) object:@9]; OK(half.result == nil); [half start]; SAME(half.result, @4);
+	NSInvocationOperation *none = [[NSInvocationOperation alloc] initWithTarget:calc selector:@selector(nothing) object:nil]; [none start]; THROWS(NSInvocationOperationVoidResultException, [none result]);
+	NSInvocationOperation *fail = [[NSInvocationOperation alloc] initWithTarget:calc selector:@selector(fail) object:nil]; [fail start]; THROWS(@"Calc", [fail result]);
+
+	q.progress.totalUnitCount = 3; __block NSOperationQueue *seen = nil; [q addOperationWithBlock:^{ seen = NSOperationQueue.currentQueue; }]; [q addOperationWithBlock:^{}]; [q waitUntilAllOperationsAreFinished]; OK(seen == q); EQ(q.progress.completedUnitCount, 2);
+	__block BOOL onMain = NO; [NSOperationQueue.mainQueue addOperationWithBlock:^{ onMain = NSThread.isMainThread && NSOperationQueue.currentQueue == NSOperationQueue.mainQueue; }]; [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]]; OK(onMain);
+	q.maxConcurrentOperationCount = 3; __block int now = 0, most = 0, total = 0; for (int i = 0; i < 2000; i++) [q addOperationWithBlock:^{ @synchronized (order) { if (++now > most) most = now; } @synchronized (order) { now--; total++; } }]; [q waitUntilAllOperationsAreFinished]; EQ(total, 2000); OK(most <= 3);
+}
+
 int main(void)
 {
-	OBJC_CASE(url_components); OBJC_CASE(resource_values); OBJC_CASE(bookmarks); OBJC_CASE(calendars); OBJC_CASE(measurements); OBJC_CASE(progress); OBJC_CASE(undo); OBJC_CASE(keyed_archives); OBJC_CASE(process); OBJC_CASE(archiver);
+	OBJC_CASE(url_components); OBJC_CASE(resource_values); OBJC_CASE(bookmarks); OBJC_CASE(calendars); OBJC_CASE(measurements); OBJC_CASE(progress); OBJC_CASE(undo); OBJC_CASE(keyed_archives); OBJC_CASE(process); OBJC_CASE(archiver); OBJC_CASE(operations);
 	[NSFileManager.defaultManager removeItemAtPath:scratch() error:NULL]; return CHECK_DONE();
 }

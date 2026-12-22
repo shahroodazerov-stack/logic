@@ -259,6 +259,227 @@ index 0021d49..37ec54d 100644
 +    CFRelease(format);
 +    return formatter;
 +}
+diff --git a/CFForwardingPrep.S b/CFForwardingPrep.S
+index a399c43..8e0a208 100644
+--- a/CFForwardingPrep.S
++++ b/CFForwardingPrep.S
+@@ -201,127 +201,107 @@ __CF_forwarding_prep_b:
+ 
+ #elif __x86_64__
+ 
+-.section __TEXT,__text,regular,pure_instructions
+-.globl __CF_forwarding_prep_0
+-.globl __CF_forwarding_prep_1
++// The registers of the call are stored below the frame pointer, so that with
++// the old frame pointer and the return address they and the arguments on the
++// stack are one block:
++//   0x00 rdi rsi rdx rcx r8 r9
++//   0x30 xmm0 to xmm7
++//   0xb0 rax
++//   0xe0 arguments on the stack
++// Below them is a __NSReturnRegisters.
++.macro FORWARD entry, function, stret
++.globl \entry
+ .align 4, 0x90
+-
+-__CF_forwarding_prep_0:
+-__CF_forwarding_prep_1:
++\entry:
+     .cfi_startproc
+-    .cfi_personality 155, ___objc_personality_v0
+-    push %rbp
++    push   %rbp
+     .cfi_def_cfa_offset 16
+     .cfi_offset %rbp, -16
+-    movq %rsp, %rbp
+-    .cfi_def_cfa_register rbp
+-
+-    // Copy args from regs into a stack var
+-    subq   $0xd0, %rsp
+-    movq   %rax, 0xb0(%rsp)
+-    movapd %xmm7, 0xa0(%rsp)
+-    movapd %xmm6, 0x90(%rsp)
+-    movapd %xmm5, 0x80(%rsp)
+-    movapd %xmm4, 0x70(%rsp)
+-    movapd %xmm3, 0x60(%rsp)
+-    movapd %xmm2, 0x50(%rsp)
+-    movapd %xmm1, 0x40(%rsp)
+-    movapd %xmm0, 0x30(%rsp)
+-    movq   %r9, 0x28(%rsp)
+-    movq   %r8, 0x20(%rsp)
+-    movq   %rcx, 0x18(%rsp)
+-    movq   %rdx, 0x10(%rsp)
+-    movq   %rsi, 8(%rsp)
+-    movq   %rdi, (%rsp)
+-
+-    movq   %rsp, %rdi
+-    leaq   0xc0(%rsp), %rsi
+-    call   ____forwarding___ // call through
+-
+-    cmpq   $0, %rax          // check for forwarding completion
+-    jne    Lfail
+-
+-    // if it's nil, we're done
+-    // now, load the return value from the on-stack storage
+-    // and jump back to our caller
+-
+-    // here's how we get the return values (see NSInvoke-x86.S)
+-    movq   0xc0(%rsp), %rax
+-    movq   0xc8(%rsp), %rdx
+-    movapd 0xd0(%rsp), %xmm0
+-    movapd 0xe0(%rsp), %xmm1
+-
+-    movq   %rbp, %rsp
+-    pop    %rbp
+-    // .cfi_def_cfa rsp, 8
++    movq   %rsp, %rbp
++    .cfi_def_cfa_register %rbp
++
++    subq   $0x130, %rsp
++    movq   %rdi, -0xd0(%rbp)
++    movq   %rsi, -0xc8(%rbp)
++    movq   %rdx, -0xc0(%rbp)
++    movq   %rcx, -0xb8(%rbp)
++    movq   %r8, -0xb0(%rbp)
++    movq   %r9, -0xa8(%rbp)
++    movaps %xmm0, -0xa0(%rbp)
++    movaps %xmm1, -0x90(%rbp)
++    movaps %xmm2, -0x80(%rbp)
++    movaps %xmm3, -0x70(%rbp)
++    movaps %xmm4, -0x60(%rbp)
++    movaps %xmm5, -0x50(%rbp)
++    movaps %xmm6, -0x40(%rbp)
++    movaps %xmm7, -0x30(%rbp)
++    movq   %rax, -0x20(%rbp)
++
++    movq   $0, 0x50(%rsp)
++    leaq   -0xd0(%rbp), %rdi
++    movq   %rsp, %rsi
++    movl   $\stret, %edx
++    call   \function
++.endm
++
++.macro FORWARDED
++    movq   0x50(%rsp), %rcx
++    testq  %rcx, %rcx
++    je     2f
++    decq   %rcx
++    je     1f
++    fldt   0x40(%rsp)
++1:  fldt   0x30(%rsp)
++2:  movq   (%rsp), %rax
++    movq   8(%rsp), %rdx
++    movaps 0x10(%rsp), %xmm0
++    movaps 0x20(%rsp), %xmm1
++    leave
+     ret
+-
+-Lfail:
+-    // if we got a non-nil value, it's our forwarding target
+-    movq   %rax, %rdi
+-    movq   0x80(%rsp), %rax
+-    movapd 0xa0(%rsp), %xmm7
+-    movapd 0x90(%rsp), %xmm6
+-    movapd 0x80(%rsp), %xmm5
+-    movapd 0x70(%rsp), %xmm4
+-    movapd 0x60(%rsp), %xmm3
+-    movapd 0x50(%rsp), %xmm2
+-    movapd 0x40(%rsp), %xmm1
+-    movapd 0x30(%rsp), %xmm0
+-    movq   0x28(%rsp), %r9
+-    movq   0x20(%rsp), %r8
+-    movq   0x18(%rsp), %rcx
+-    movq   0x10(%rsp), %rdx
+-    movq   8(%rsp), %rsi
+-    // movq   (%rsp), %rdi // self overwritten
+-
++    .cfi_endproc
++.endm
++
++// Sends the message again to the receiver in rax.
++.macro REDIRECT place, send
++    testq  %rax, %rax
++    je     3f
++    movq   %rax, \place(%rbp)
++    movq   -0xd0(%rbp), %rdi
++    movq   -0xc8(%rbp), %rsi
++    movq   -0xc0(%rbp), %rdx
++    movq   -0xb8(%rbp), %rcx
++    movq   -0xb0(%rbp), %r8
++    movq   -0xa8(%rbp), %r9
++    movaps -0xa0(%rbp), %xmm0
++    movaps -0x90(%rbp), %xmm1
++    movaps -0x80(%rbp), %xmm2
++    movaps -0x70(%rbp), %xmm3
++    movaps -0x60(%rbp), %xmm4
++    movaps -0x50(%rbp), %xmm5
++    movaps -0x40(%rbp), %xmm6
++    movaps -0x30(%rbp), %xmm7
++    movq   -0x20(%rbp), %rax
+     movq   %rbp, %rsp
+     pop    %rbp
+-    // .cfi_def_cfa rsp, 8
++    jmp    \send
++3:
++.endm
+ 
+-    jmp    _objc_msgSend // restart message send
+-
+-    .cfi_endproc
++.section __TEXT,__text,regular,pure_instructions
+ 
+-.globl __CF_forwarding_prep_b
+-.align 4, 0x90
++    FORWARD __CF_forwarding_prep_0, ____forwarding___, 0
++    REDIRECT -0xd0, _objc_msgSend
++    FORWARDED
+ 
+-__CF_forwarding_prep_b:
+-    .cfi_startproc
+-    .cfi_personality 155, ___objc_personality_v0 // not sure if this personality is correct for this function
+-    push %rbp
+-    .cfi_def_cfa_offset 16
+-    .cfi_offset %rbp, -16
+-    movq %rsp, %rbp
+-    .cfi_def_cfa_register rbp
+-
+-    // Copy args from regs into a stack var
+-    subq   $0xd0, %rsp
+-    movq   %rax, 0xb0(%rsp)
+-    movapd %xmm7, 0xa0(%rsp)
+-    movapd %xmm6, 0x90(%rsp)
+-    movapd %xmm5, 0x80(%rsp)
+-    movapd %xmm4, 0x70(%rsp)
+-    movapd %xmm3, 0x60(%rsp)
+-    movapd %xmm2, 0x50(%rsp)
+-    movapd %xmm1, 0x40(%rsp)
+-    movapd %xmm0, 0x30(%rsp)
+-    movq   %r9, 0x28(%rsp)
+-    movq   %r8, 0x20(%rsp)
+-    movq   %rcx, 0x18(%rsp)
+-    movq   %rdx, 0x10(%rsp)
+-    movq   %rsi, 8(%rsp)
+-    movq   %rdi, (%rsp)
+-
+-    // call into the actual forwarder
+-    movq   %rsp, %rdi
+-    call   ___block_forwarding__
++    FORWARD __CF_forwarding_prep_1, ____forwarding___, 1
++    REDIRECT -0xc8, _objc_msgSend_stret
++    FORWARDED
+ 
+-    movq   %rbp, %rsp
+-    pop    %rbp
+-    ret
++    FORWARD __CF_forwarding_prep_b, ___block_forwarding__, 0
++    FORWARDED
+ 
+-    .cfi_endproc
++    FORWARD __CF_forwarding_prep_b_stret, ___block_forwarding__, 1
++    FORWARDED
+ 
+ #else
+ #error Missing forwarding prep handlers for this arch https://code.google.com/p/apportable/issues/detail?id=619
 diff --git a/CFLocaleKeys.c b/CFLocaleKeys.c
 index c3717f6..e41caa7 100644
 --- a/CFLocaleKeys.c
@@ -2214,6 +2435,43 @@ index 30ac9df..b52f035 100644
          CFArrayAppendValue((CFMutableArrayRef)self, (const void *)object);
      }
      else
+diff --git a/NSBlockInvocation.m b/NSBlockInvocation.m
+index aede0af..62eb4d7 100644
+--- a/NSBlockInvocation.m
++++ b/NSBlockInvocation.m
+@@ -1,4 +1,5 @@
+ #import <Foundation/NSInvocation.h>
++#import <Foundation/NSMethodSignature.h>
+ 
+ #import "NSBlockInvocationInternal.h"
+ 
+@@ -52,6 +53,12 @@ id __NSMakeSpecialForwardingCaptureBlock(const char* signature, void (^proxyBloc
+ 	custom->block.blockInternal.isa = _NSConcreteMallocBlock;
+ 	custom->block.blockInternal.flags = BLOCK_NEEDS_FREE | BLOCK_HAS_SIGNATURE | BLOCK_HAS_COPY_DISPOSE | (1 << 1);
+ 	custom->block.blockInternal.invoke = (BlockInvokeFunction)_CF_forwarding_prep_b;
++#if __x86_64__
++	if ([[NSMethodSignature signatureWithObjCTypes: signature] _stret]) {
++		custom->block.blockInternal.flags |= BLOCK_USE_STRET;
++		custom->block.blockInternal.invoke = (BlockInvokeFunction)_CF_forwarding_prep_b_stret;
++	}
++#endif
+ 	custom->block.blockInternal.descriptor = &custom->descs.desc1;
+ 
+ 	custom->block.proxy = proxyBlock;
+diff --git a/NSBlockInvocationInternal.h b/NSBlockInvocationInternal.h
+index ddff71c..c16d1b2 100644
+--- a/NSBlockInvocationInternal.h
++++ b/NSBlockInvocationInternal.h
+@@ -2,6 +2,9 @@
+ #import <Block_private.h>
+ 
+ extern void _CF_forwarding_prep_b();
++#if __x86_64__
++extern void _CF_forwarding_prep_b_stret();
++#endif
+ 
+ struct NSProxyBlock {
+ 	struct Block_layout blockInternal;
 diff --git a/NSCalendar.m b/NSCalendar.m
 index 24ea539..68c118f 100644
 --- a/NSCalendar.m
@@ -3505,6 +3763,946 @@ index e13e6b8..83d4fb6 100644
  }
  
  + (BOOL)supportsSecureCoding
+diff --git a/NSException.m b/NSException.m
+index 0db7e0f..b5225ce 100644
+--- a/NSException.m
++++ b/NSException.m
+@@ -22,15 +22,11 @@
+ typedef id (*objc_exception_preprocessor)(id exception);
+ extern objc_exception_preprocessor objc_setExceptionPreprocessor(objc_exception_preprocessor fn);
+ 
+-static NSException *__exceptionPreprocess(NSException *exception)
++static id __exceptionPreprocess(id exception)
+ {
+-    // this is quite expensive (1/3 sec lag), when it can be made more performant (under 1/60 sec) this should be re-enabled
+-    // UPDATE(facekapow): i've re-enabled this even though nothing has really changed in the code, but from limited testing
+-    //                    it seems that this is pretty performant. besides, exceptions are just that: *exceptions*.
+-    //                    you shouldn't be constantly throwing around exceptions.
+-#if 1
+-    [exception _installStackTraceKeyIfNeeded];
+-#endif
++    // Any object can be thrown, and some do not even know of methods.
++    if (exception && class_respondsToSelector(object_getClass(exception), @selector(_installStackTraceKeyIfNeeded)))
++        [exception _installStackTraceKeyIfNeeded];
+     return exception;
+ }
+ 
+diff --git a/NSForwarding.m b/NSForwarding.m
+index a18ac66..8a6e03b 100644
+--- a/NSForwarding.m
++++ b/NSForwarding.m
+@@ -34,24 +34,20 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ #import <stdio.h>
+ 
+ #import "NSBlockInvocationInternal.h"
++#import "NSInvocationInternal.h"
+ 
+-#define ALIGN_TO(value, alignment) \
+-    (((value) % (alignment)) ? \
+-    ((value) + (alignment) - ((value) % (alignment))) : \
+-    (value) \
+-)
+-
+-static void __NSForwardSignatureError() { __builtin_trap(); }
+-
+-struct objc_sendv_margs {
+-    uintptr_t a[4];
+-    uintptr_t stackArgs[];
+-};
+-
+-id ___forwarding___(struct objc_sendv_margs *args, void *returnStorage)
++// What went into the call is at frame, laid out as in NSMethodSignature.m. The
++// result goes to registers, or to where the caller wants a structure. Returns
++// another receiver for the same message, or nil when done.
++id ___forwarding___(void *frame, __NSReturnRegisters *registers, bool stret)
+ {
+-    id self = (id)args->a[0];
+-    SEL _cmd = (SEL)args->a[1];
++#if __x86_64__
++    const uintptr_t *words = (const uintptr_t *)frame + stret;
++#else
++    const uintptr_t *words = frame;
++#endif
++    id self = (id)words[0];
++    SEL _cmd = (SEL)words[1];
+     Class class = object_getClass(self);
+ 
+     const char *className = class_getName(class);
+@@ -73,8 +69,6 @@ id ___forwarding___(struct objc_sendv_margs *args, void *returnStorage)
+ 
+     }
+ 
+-    long long result = 0LL;
+-
+     id target = nil;
+ 
+     if (class_respondsToSelector(class, @selector(forwardingTargetForSelector:))) {
+@@ -104,40 +98,43 @@ id ___forwarding___(struct objc_sendv_margs *args, void *returnStorage)
+         return target;
+     }
+ 
+-    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:signature];
+-    const char *returnType = [signature methodReturnType];
+-
+-    NSUInteger signatureVerification = 2;
+-    const char *selName = sel_getName(_cmd);
+-    for (int i = 0; i < strlen(selName); i++)
+-    {
+-        if (selName[i] == ':')
+-        {
+-            signatureVerification++;
+-        }
+-    }
+-
+-    NSUInteger signatureArgumentCount = [signature numberOfArguments];
+-    if (signatureVerification != signatureArgumentCount)
++#if __x86_64__
++    if ([signature _stret] != stret)
++        CFLog(kCFLogLevelWarning, CFSTR("the signature for '%s' and its caller do not agree on how the result is returned"), sel_getName(_cmd));
++    NSInvocation *inv = [NSInvocation _invocationWithMethodSignature:signature frame:frame];
++    [inv setTarget:self];
++    [inv setSelector:_cmd];
++    [target forwardInvocation:inv];
++    if (!stret)
+     {
+-        printf("NSForwardSignatureError: invoked with %d args, but %d expected. Selector %s, class %s\n", signatureVerification, signatureArgumentCount, selName, className);
+-        RELEASE_LOG("Forward invocation was invoked with %d arguments but claims by signature to respond to %d arguments, break on __NSForwardSignatureError to debug", signatureVerification, signatureArgumentCount);
+-        // __NSForwardSignatureError();
++        if (![signature _stret])
++            __NSPutReturnValue(signature, [inv _idxToArg:0], registers);
++        return nil;
+     }
+-
+-    for (NSUInteger i = 0; i < MIN(signatureVerification, signatureArgumentCount); i++)
++    void *result = *(void **)frame;
++    if (result && [signature _stret])
++        [inv getReturnValue:result];
++    registers->gpr[0] = (uint64_t)result;
++    registers->x87Count = 0;
++#else
++    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:signature];
++    for (NSUInteger i = 0; i < [signature numberOfArguments]; i++)
+     {
+-        void *arg = ((const unsigned char *) args->a) + [signature _argInfo: i + 1]->offset;
+-        [inv setArgument: arg atIndex: i];
++        size_t place = [signature _argInfo:i + 1]->place[0] - ([signature _stret] ? sizeof(void *) : 0);
++        [inv setArgument:frame + place atIndex:i];
+     }
+-
+     [target forwardInvocation:inv];
+-    [inv getReturnValue:returnStorage];
++    [inv getReturnValue:registers];
++#endif
+     return nil;
+ }
+ 
+-void __block_forwarding__(void* frame) {
++void __block_forwarding__(void* frame, __NSReturnRegisters* registers, bool stret) {
++#if __x86_64__
++    id block = ((id*)frame)[stret];
++#else
+     id block = *(id*)frame;
++#endif
+     Class class = object_getClass(block);
+     const char *className = class_getName(class);
+ 
+@@ -152,6 +149,16 @@ void __block_forwarding__(void* frame) {
+             NSBlockInvocation* invocation = [NSBlockInvocation _invocationWithMethodSignature: sig frame: frame];
+             invocation.target = nil; // prevent the proxy from accidentally invoking us again
+             (((struct NSProxyBlock*)block)->proxy)(invocation);
++#if __x86_64__
++            if (stret) {
++                void* result = *(void**)frame;
++                [invocation getReturnValue: result];
++                registers->gpr[0] = (uint64_t)result;
++                registers->x87Count = 0;
++            } else {
++                __NSPutReturnValue(sig, [invocation _idxToArg: 0], registers);
++            }
++#endif
+         } else {
+             CFLog(4, CFSTR("*** NSBlockInvocation: Block %p does not have a type signature -- abort"), block);
+             __builtin_trap();
+diff --git a/NSInvocation.m b/NSInvocation.m
+index 3babab8..99c93ff 100644
+--- a/NSInvocation.m
++++ b/NSInvocation.m
+@@ -32,15 +32,11 @@
+ #endif
+ }
+ 
+-- (void **)_idxToArg:(NSUInteger)idx
++// The values lie one after another, that of the result first; they go to
++// registers and stack only for the call.
++- (void *)_idxToArg:(NSUInteger)idx
+ {
+-    if (idx == 0)
+-    {
+-        return _retdata;
+-    }
+-
+-    NSMethodType *argType = [_signature _argInfo:idx];
+-    return _frame + argType->offset;
++    return _frame + [_signature _argInfo:idx]->offset;
+ }
+ 
+ // NSInvocation can retain its arguments, including copies of C
+@@ -58,7 +54,16 @@
+         id object = (id) *arg;
+         if (object != nil)
+         {
+-            [_container addObject: (id) *arg];
++            if (type[1] == _C_UNDEF)
++            {
++                // A block may still be on the stack.
++                object = [object copy];
++                *arg = object;
++                [_container addObject: object];
++                [object release];
++            }
++            else
++                [_container addObject: object];
+         }
+     }
+     else if (type[0] == _C_CHARPTR)
+@@ -98,21 +103,12 @@
+     {
+         _signature = [sig retain];
+ 
+-        NSUInteger retSize = 0;
+-        NSGetSizeAndAlignment([_signature methodReturnType], &retSize, NULL);
+-        retSize = MAX(retSize, RET_SIZE_ARGS);
+-        _retdata = calloc(retSize + [_signature frameLength], 1);
+-        _frame = _retdata + retSize;
++        _frame = calloc([_signature _valuesLength], 1);
++        _retdata = _frame;
+ 
+         if (frame) {
+-            memcpy(_frame, frame, [_signature frameLength]);
+-        }
+-
+-        if ([sig _stret])
+-        {
+-            // Set up the return value pointer for the objc_msgSend_stret call.
+-            void **ret = _frame;
+-            *ret = _retdata;
++            for (NSUInteger i = 1; i <= [_signature numberOfArguments]; i++)
++                __NSGetArgument(_signature, i, [self _idxToArg: i], frame);
+         }
+     }
+ 
+@@ -134,7 +130,7 @@
+ {
+     [_container release];
+     [_signature release];
+-    free(_retdata);
++    free(_frame);
+     [super dealloc];
+ }
+ 
+@@ -225,7 +221,7 @@
+ 
+     if (idx > [_signature numberOfArguments] || idx < 0)
+     {
+-        @throw [NSException exceptionWithName:NSInvalidArgumentException reason:nil userInfo:nil];
++        [NSException raise:NSInvalidArgumentException format:(NSString *)CFSTR("*** -[NSInvocation %s]: index (%ld) out of bounds [-1, %ld]"), sel_getName(_cmd), (long)idx - 1, (long)[_signature numberOfArguments] - 1];
+     }
+ 
+     NSMethodType *argInfo = [_signature _argInfo:idx];
+@@ -246,7 +242,7 @@
+ 
+     if (idx > [_signature numberOfArguments] || idx < 0)
+     {
+-        @throw [NSException exceptionWithName:NSInvalidArgumentException reason:nil userInfo:nil];
++        [NSException raise:NSInvalidArgumentException format:(NSString *)CFSTR("*** -[NSInvocation %s]: index (%ld) out of bounds [-1, %ld]"), sel_getName(_cmd), (long)idx - 1, (long)[_signature numberOfArguments] - 1];
+     }
+ 
+     NSMethodType *argInfo = [_signature _argInfo:idx];
+@@ -284,24 +280,33 @@ static BOOL isBlock(id object)
+     return NO;
+ }
+ 
+-- (void) _invokeUsingIMP: (IMP) imp withFrame: (void *) frame
++- (void) _invokeUsingIMP: (IMP) imp firstArgument: (const void *) first
+ {
+     if ([self target] == nil)
+     {
+         return;
+     }
+ 
+-    char rettype = [_signature methodReturnType][0];
+-
++    void *frame = calloc([_signature frameLength], 1);
++    for (NSUInteger i = 1; i <= [_signature numberOfArguments]; i++)
++        __NSPutArgument(_signature, i, i == 1 && first ? first : [self _idxToArg: i], frame);
+     if ([_signature _stret])
++        *(void **)frame = _retdata;
++#if __x86_64__
++    *(uint64_t *)(frame + 0xb0) = 8; // vector registers a variadic function may look at
++#endif
++
++    __NSReturnRegisters registers;
++    @try
+     {
+-        char dummy[RET_SIZE_ARGS];
+-        __invoke__(imp, &dummy, frame, [_signature frameLength], rettype);
++        __invoke__(imp, &registers, frame, [_signature frameLength], __NSExpectedReturn(_signature));
+     }
+-    else
++    @finally
+     {
+-        __invoke__(imp, _retdata, frame, [_signature frameLength], rettype);
++        free(frame);
+     }
++    if (![_signature _stret])
++        __NSGetReturnValue(_signature, _retdata, &registers);
+ 
+     if (_retainedArgs)
+     {
+@@ -312,7 +317,7 @@ static BOOL isBlock(id object)
+ 
+ - (void) invokeUsingIMP: (IMP) imp
+ {
+-    [self _invokeUsingIMP: imp withFrame: _frame];
++    [self _invokeUsingIMP: imp firstArgument: NULL];
+ }
+ 
+ - (void)invoke
+@@ -320,6 +325,8 @@ static BOOL isBlock(id object)
+     id target = [self target];
+     if (target == nil)
+     {
++        // as with any message to nil
++        memset(_retdata, 0, [_signature methodReturnLength]);
+         return;
+     }
+ 
+@@ -341,7 +348,7 @@ static BOOL isBlock(id object)
+         imp = &objc_msgSend;
+     }
+ 
+-    [self _invokeUsingIMP: imp withFrame: _frame];
++    [self _invokeUsingIMP: imp firstArgument: NULL];
+ }
+ 
+ - (void) invokeWithTarget: (id) target
+@@ -358,9 +365,6 @@ static BOOL isBlock(id object)
+         return;
+     }
+ 
+-    unsigned char *frameCopy = malloc([_signature frameLength]);
+-    memcpy(frameCopy, _frame, [_signature frameLength]);
+-
+     struct objc_super super = {
+         .receiver = target,
+ #ifdef __OBJC2__
+@@ -370,17 +374,14 @@ static BOOL isBlock(id object)
+ #endif
+             = class_getSuperclass([target class])
+     };
+-    NSMethodType *argType = [_signature _argInfo: 1];
+-    *(struct objc_super **) (frameCopy + argType->offset) = &super;
++    struct objc_super *receiver = &super;
+ 
+     #if !defined(__arm64__)
+         IMP imp = [_signature _stret] ? &objc_msgSendSuper_stret : &objc_msgSendSuper;
+     #else
+         IMP imp = &objc_msgSendSuper;
+     #endif
+-    [self _invokeUsingIMP: imp withFrame: frameCopy];
+-
+-    free(frameCopy);
++    [self _invokeUsingIMP: imp firstArgument: &receiver];
+ }
+ 
+ - (NSString *) debugDescription
+diff --git a/NSInvoke-x86.S b/NSInvoke-x86.S
+index ec9e63c..87ebcae 100644
+--- a/NSInvoke-x86.S
++++ b/NSInvoke-x86.S
+@@ -44,8 +44,7 @@ Lpush:
+   #next, check to see if we need to put something else (ie something from
+   #the x87 registers or a 64-bit value) into *retdata instead. 
+ 
+-  mov 8+16(%ebp), %eax #$eax == return_type
+-  mov (%eax), %al
++  mov 8+16(%ebp), %eax #$al == return_type
+   cmpb $0x71, %al # if (returnType[0] == 'q') // int64_t
+   je Lsixtyfourret
+   cmpb $0x51, %al # if (returnType[0] == 'Q') // uint64_t
+@@ -81,77 +80,66 @@ Ldone:
+   pop %ebp
+   ret
+ 
+-#else // Now the x86-64 version
++#else // x86_64
+ 
++// void __invoke__(void *send, __NSReturnRegisters *registers,
++//                 const void *frame, size_t length, int x87Count)
++// The frame is laid out as in CFForwardingPrep.S, its length a multiple of 16.
+   .cfi_startproc
+-  .cfi_personality 155, ___objc_personality_v0
+-  push %rbp # Prologue
++  push %rbp
+   .cfi_def_cfa_offset 16
+   .cfi_offset %rbp, -16
+   movq %rsp, %rbp
+-  .cfi_def_cfa_register rbp
+-  push %rdi
+-  .cfi_offset %rdi, -24
+-  push %rsi
+-  .cfi_offset %rsi, -32
+-  push %r8
+-  .cfi_offset %r8, -40
+-  movq %rdx, %rsi
+-
+-  subq %rcx, %rsp # Push the stack down
+-  andq $-16, %rsp  #and align
+-
+-  # Shift stack contents (frame_length/8) times,
+-  # 8 bytes at a time
+-  # TODO: More efficient than the Lpush loop
+-  # in i386 assembly above
++  .cfi_def_cfa_register %rbp
++  subq $32, %rsp
++  movq %rbx, -8(%rbp)
++  .cfi_offset %rbx, -24
++  movq %r12, -16(%rbp)
++  .cfi_offset %r12, -32
++  movq %rsi, %rbx
++  movl %r8d, %r12d
++  movq %rdi, %r11
++  movq %rdx, %r10
++
++  leaq -0xe0(%rcx), %rcx // what goes on the stack
++  subq %rcx, %rsp
++  leaq 0xe0(%r10), %rsi
+   movq %rsp, %rdi
+-  shrq $3, %rcx # frame_length /= 8
++  shrq $3, %rcx
+   cld
+   rep movsq
+ 
+-  # Copy args into registers
+-  movq 0xb0(%rsp), %rax
+-  movapd 0xa0(%rsp), %xmm7
+-  movapd 0x90(%rsp), %xmm6
+-  movapd 0x80(%rsp), %xmm5
+-  movapd 0x70(%rsp), %xmm4
+-  movapd 0x60(%rsp), %xmm3
+-  movapd 0x50(%rsp), %xmm2
+-  movapd 0x40(%rsp), %xmm1
+-  movapd 0x30(%rsp), %xmm0
+-
+-  movq 0x28(%rsp), %r9
+-  movq 0x20(%rsp), %r8
+-  movq 0x18(%rsp), %rcx
+-  movq 0x10(%rsp), %rdx
+-  movq 8(%rsp), %rsi
+-  movq (%rsp), %rdi
+-
+-  addq $224, %rsp
+-  movq -8(%rbp), %r10 # call objc_msgSend
+-  callq *%r10
+-
+-  movq -16(%rbp), %rsi # return value
+-  movq -24(%rbp), %rcx
+-  cmpb $0x44, %cl # if (returnType[0] == 'D') // long double
+-  je Llongdoubleret
+-
+-  # double
+-  movapd %xmm1, 32(%rsi)
+-  movapd %xmm0, 16(%rsi)
+-
+-  # int128
+-  movq %rdx, 8(%rsi)
+-  movq %rax, (%rsi)
+-
+-  jmp Ldone
+-Llongdoubleret:
+-  fstpt (%rsi)
++  movups 0x30(%r10), %xmm0
++  movups 0x40(%r10), %xmm1
++  movups 0x50(%r10), %xmm2
++  movups 0x60(%r10), %xmm3
++  movups 0x70(%r10), %xmm4
++  movups 0x80(%r10), %xmm5
++  movups 0x90(%r10), %xmm6
++  movups 0xa0(%r10), %xmm7
++  movq (%r10), %rdi
++  movq 8(%r10), %rsi
++  movq 0x10(%r10), %rdx
++  movq 0x18(%r10), %rcx
++  movq 0x20(%r10), %r8
++  movq 0x28(%r10), %r9
++  movq 0xb0(%r10), %rax
++  callq *%r11
++
++  movq %rax, (%rbx)
++  movq %rdx, 8(%rbx)
++  movups %xmm0, 0x10(%rbx)
++  movups %xmm1, 0x20(%rbx)
++  testl %r12d, %r12d
++  je Ldone
++  fstpt 0x30(%rbx)
++  cmpl $1, %r12d
++  je Ldone
++  fstpt 0x40(%rbx)
+ Ldone:
+-  movq %rbp, %rsp # Epilogue
+-  pop %rbp
+-  // .cfi_def_cfa rsp, 8
++  movq -8(%rbp), %rbx
++  movq -16(%rbp), %r12
++  leave
+   ret
+   .cfi_endproc
+ #endif
+diff --git a/NSMethodSignature.m b/NSMethodSignature.m
+index 51254ef..12efd4d 100644
+--- a/NSMethodSignature.m
++++ b/NSMethodSignature.m
+@@ -8,6 +8,9 @@
+ #import <Foundation/NSMethodSignature.h>
+ #import "NSObjCRuntimeInternal.h"
+ #import "NSObjectInternal.h"
++#import "NSInvocationInternal.h"
++#import <Foundation/NSException.h>
++#import <Foundation/NSInvocation.h>
+ 
+ #define ALIGN_TO(value, alignment) \
+ (((value) % (alignment)) ? \
+@@ -15,8 +18,104 @@
+ (value) \
+ )
+ 
++@interface NSMethodSignature (Return)
++- (const unsigned char *)_returnClasses;
++@end
++
+ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFStringEncoding);
+ 
++#if __x86_64__
++
++// The System V calling convention passes values of up to sixteen bytes in
++// registers, each eight bytes according to what is in them.
++enum { InNothing, InInteger, InSSE, InX87, InMemory };
++
++// Registers of a call as __CF_forwarding_prep_0 stores them: the integer ones,
++// the vector ones, rax, and from here the arguments on the stack.
++#define SSE_OFFSET 0x30
++#define FRAME_OFFSET 0xe0
++
++static void mergeClass(unsigned char *class, unsigned char other)
++{
++    if (*class == other || other == InNothing)
++        return;
++    if (*class == InNothing)
++        *class = other;
++    else if (*class == InMemory || other == InMemory)
++        *class = InMemory;
++    else if (*class == InInteger || other == InInteger)
++        *class = InInteger;
++    else
++        *class = InMemory; // x87 with something else
++}
++
++// Classifies the type at an offset into a value, and returns what follows it.
++static const char *classify(const char *type, size_t offset, unsigned char classes[2])
++{
++    type = stripQualifiersAndComments(type);
++    NSUInteger size = 0, alignment = 0;
++    const char *next = __NSGetSizeAndAlignment(type, &size, &alignment, NO);
++    if (size == 0)
++        return next;
++    if (offset + size > 16)
++    {
++        classes[0] = classes[1] = InMemory;
++        return next;
++    }
++    switch (*type)
++    {
++        case _C_FLT:
++        case _C_DBL:
++            mergeClass(&classes[offset / 8], InSSE);
++            break;
++        case _C_LNG_DBL:
++            mergeClass(&classes[0], InX87);
++            mergeClass(&classes[1], InX87);
++            break;
++        case 'j':
++            classify(type + 1, offset, classes);
++            classify(type + 1, offset + size / 2, classes);
++            break;
++        case _C_ARY_B:
++        {
++            const char *element;
++            size_t count = strtoul(type + 1, (char **)&element, 10);
++            for (size_t i = 0; i < count; i++)
++                classify(element, offset + i * (size / count), classes);
++            break;
++        }
++        case _C_STRUCT_B:
++        case _C_UNION_B:
++        {
++            char end = *type == _C_STRUCT_B ? _C_STRUCT_E : _C_UNION_E;
++            const char *member = type + 1;
++            while (*member != '=' && *member != end)
++                member++;
++            if (*member == '=')
++                member++;
++            size_t at = offset;
++            while (*member != end)
++            {
++                NSUInteger memberSize = 0, memberAlignment = 0;
++                __NSGetSizeAndAlignment(member, &memberSize, &memberAlignment, NO);
++                if (memberAlignment > 0)
++                    at = ALIGN_TO(at, memberAlignment);
++                member = classify(member, at, classes);
++                if (end == _C_STRUCT_E)
++                    at += memberSize;
++            }
++            break;
++        }
++        default:
++            for (size_t i = offset / 8; i <= (offset + size - 1) / 8; i++)
++                mergeClass(&classes[i], InInteger);
++            break;
++    }
++    return next;
++}
++
++#endif
++
+ @implementation NSMethodSignature
+ 
+ - (instancetype)initWithObjCTypes:(const char *)types
+@@ -43,15 +142,9 @@ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFS
+     const char *currentType = types;
+     const char *nextType = types;
+ 
+-#ifdef __LP64__
+-    // On x86-64, the first few arguments are passed in registers as long as
+-    // they satisfy certain conditions. __CF_forwarding_prep and __invoke__
+-    // pack and unpack all register values into a 0xe0-sized block preceeding
+-    // the actual stack frame contents. This means frameLength always starts
+-    // at 0xe0 and grows from there if there are any on-stack arguments.
+-    unsigned short usedGPRegisters = 0;
+-    unsigned short usedSSERegisters = 0;
+-    _frameLength = 0xe0;
++#if __x86_64__
++    NSUInteger integers = 0, vectors = 0;
++    _frameLength = FRAME_OFFSET;
+ #endif
+ 
+     while (nextType[0])
+@@ -119,67 +212,62 @@ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFS
+             __CFStringAppendBytes(_typeString, sizeStart, nextType - sizeStart, kCFStringEncodingUTF8);
+         }
+ 
+-        NSUInteger frameAlignment = MAX(ms->alignment, sizeof(int));
+-        NSUInteger frameSize = ALIGN_TO(ms->size, frameAlignment);
++        ms->offset = ALIGN_TO(_valuesLength, 16);
++        _valuesLength = ms->offset + MAX(ms->size, sizeof(void *));
+ 
++        const char *bareType = stripQualifiersAndComments(ms->type);
++#if __x86_64__
++        unsigned char classes[2] = { InNothing, InNothing };
++        classify(bareType, 0, classes);
+         if (_count == 0)
+         {
+-            // Determine whether the method is stret, based on the
+-            // type of the return value.
+-            switch (*stripQualifiersAndComments(_types[0].type))
++            memcpy(_returnClass, classes, sizeof(classes));
++            if (classes[0] == InMemory && strncmp(bareType, "jD", 2) == 0)
++                _returnClass[0] = _returnClass[1] = InX87;
++            else if (classes[0] == InMemory)
+             {
+-                case _C_STRUCT_B:
+-                {
+-                    if (frameSize > sizeof(int))
+-                    {
+-                        // Account for the stret return pointer.
+-                        _frameLength += sizeof(void *);
+-                        _stret = YES;
+-#if __LP64__
+-                        // on x86_64, the first GP register (rdi) is used to pass the stret pointer
+-                        ++usedGPRegisters;
+-#endif
+-                    }
+-                    break;
+-                }
+-
+-                default:
+-                    // All other cases are non-stret.
+-                    break;
++                // The first integer register has the address for the result.
++                _stret = YES;
++                integers = 1;
+             }
+         }
+         else
+         {
+-#if __arm__
+-            _frameLength = ALIGN_TO(_frameLength, frameAlignment);
+-#elif __LP64__
+-            // FIXME: This is far from being a complete implementation of
+-            // the x86-64 calling convention.
+-            BOOL isFP = currentType[0] == _C_FLT || currentType[0] == _C_DBL;
+-            if (isFP) {
+-                unsigned short registersNeeded = ALIGN_TO(frameSize, 16) / 16;
+-                if (usedSSERegisters + registersNeeded > 8) {
+-                    _types[_count].offset = _frameLength;
+-                    _frameLength += frameSize;
+-                } else {
+-                    _types[_count].offset = 0x30 + usedSSERegisters * 16;
+-                    usedSSERegisters += registersNeeded;
+-                }
+-            } else {
+-                unsigned short registersNeeded = ALIGN_TO(frameSize, 8) / 8;
+-                if (usedGPRegisters + registersNeeded > 6 || frameSize > 16) {
+-                    _types[_count].offset = _frameLength;
+-                    _frameLength += frameSize;
+-                } else {
+-                    _types[_count].offset = usedGPRegisters * 8;
+-                    usedGPRegisters += registersNeeded;
+-                }
++            NSUInteger needsInteger = (classes[0] == InInteger) + (classes[1] == InInteger);
++            NSUInteger needsVector = (classes[0] == InSSE) + (classes[1] == InSSE);
++            if (needsInteger + needsVector == 0 || classes[0] == InX87 || classes[0] == InMemory || integers + needsInteger > 6 || vectors + needsVector > 8)
++            {
++                _frameLength = ALIGN_TO(_frameLength, MAX(ms->alignment, 8));
++                ms->place[0] = _frameLength;
++                ms->place[1] = _frameLength + 8;
++                _frameLength += ALIGN_TO(ms->size, 8);
+             }
++            else
++                for (int i = 0; i < 2; i++)
++                {
++                    if (classes[i] == InInteger)
++                        ms->place[i] = 8 * integers++;
++                    else if (classes[i] == InSSE)
++                        ms->place[i] = SSE_OFFSET + 16 * vectors++;
++                }
++        }
+ #else
+-            _types[_count].offset = _frameLength;
+-            _frameLength += frameSize;
+-#endif
++        BOOL isAggregate = *bareType == _C_STRUCT_B || *bareType == _C_UNION_B || *bareType == _C_ARY_B;
++        if (_count == 0)
++        {
++            if (isAggregate && ms->size != 1 && ms->size != 2 && ms->size != 4 && ms->size != 8)
++            {
++                _stret = YES;
++                _frameLength += sizeof(void *);
++            }
++        }
++        else
++        {
++            ms->place[0] = _frameLength;
++            ms->place[1] = _frameLength + 8;
++            _frameLength += ALIGN_TO(ms->size, sizeof(int));
+         }
++#endif
+ 
+         _count++;
+     }
+@@ -196,6 +284,9 @@ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFS
+         cur++;
+     }
+ 
++#if __x86_64__
++    _frameLength = ALIGN_TO(_frameLength, 16);
++#endif
+     return self;
+ }
+ 
+@@ -230,6 +321,8 @@ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFS
+ 
+ - (const char *)getArgumentTypeAtIndex:(NSUInteger)idx
+ {
++    if (idx >= [self numberOfArguments])
++        [NSException raise:NSInvalidArgumentException format:(NSString *)CFSTR("*** -[NSMethodSignature getArgumentTypeAtIndex:]: index (%lu) out of bounds [0, %lu]"), (unsigned long)idx, (unsigned long)[self numberOfArguments] - 1];
+     return _types[idx + 1].type;
+ }
+ 
+@@ -263,6 +356,16 @@ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFS
+     return _stret;
+ }
+ 
++- (NSUInteger)_valuesLength
++{
++    return _valuesLength;
++}
++
++- (const unsigned char *)_returnClasses
++{
++    return _returnClass;
++}
++
+ - (CFStringRef) _typeString
+ {
+     return _typeString;
+@@ -289,3 +392,107 @@ extern void __CFStringAppendBytes(CFMutableStringRef, const char *, CFIndex, CFS
+ }
+ 
+ @end
++
++// Callers count on small integers being extended.
++static uint64_t extended(char type, const void *value, size_t size)
++{
++    switch (type)
++    {
++        case _C_CHR: return (int64_t)*(const signed char *)value;
++        case _C_SHT: return (int64_t)*(const short *)value;
++        case _C_INT: return (int64_t)*(const int *)value;
++        default:
++        {
++            uint64_t whole = 0;
++            memcpy(&whole, value, MIN(size, sizeof(whole)));
++            return whole;
++        }
++    }
++}
++
++void __NSPutArgument(NSMethodSignature *signature, NSUInteger index, const void *value, void *frame)
++{
++    NSMethodType *info = [signature _argInfo:index];
++    if (info->size <= sizeof(uint64_t))
++    {
++        uint64_t whole = extended(*stripQualifiersAndComments(info->type), value, info->size);
++        memcpy(frame + info->place[0], &whole, ALIGN_TO(info->size, sizeof(void *)));
++        return;
++    }
++    memcpy(frame + info->place[0], value, 8);
++    memcpy(frame + info->place[1], value + 8, info->size - 8);
++}
++
++void __NSGetArgument(NSMethodSignature *signature, NSUInteger index, void *value, const void *frame)
++{
++    NSMethodType *info = [signature _argInfo:index];
++    memcpy(value, frame + info->place[0], MIN(info->size, 8));
++    if (info->size > 8)
++        memcpy(value + 8, frame + info->place[1], info->size - 8);
++}
++
++void __NSPutReturnValue(NSMethodSignature *signature, const void *value, __NSReturnRegisters *registers)
++{
++    NSMethodType *info = [signature _argInfo:0];
++    memset(registers, 0, sizeof(*registers));
++#if __x86_64__
++    const unsigned char *classes = [signature _returnClasses];
++    if (classes[0] == InX87)
++    {
++        registers->x87Count = info->size / 16;
++        memcpy(registers->x87, value, info->size);
++        return;
++    }
++    if (info->size <= 8 && classes[0] == InInteger)
++    {
++        registers->gpr[0] = extended(*stripQualifiersAndComments(info->type), value, info->size);
++        return;
++    }
++    int integers = 0, vectors = 0;
++    for (int i = 0; i < 2 && info->size > 8 * i; i++)
++    {
++        size_t part = MIN(info->size - 8 * i, 8);
++        if (classes[i] == InInteger)
++            memcpy(&registers->gpr[integers++], value + 8 * i, part);
++        else if (classes[i] == InSSE)
++            memcpy(&registers->sse[vectors++], value + 8 * i, part);
++    }
++#else
++    memcpy(registers->bytes, value, MIN(info->size, sizeof(registers->bytes)));
++#endif
++}
++
++void __NSGetReturnValue(NSMethodSignature *signature, void *value, const __NSReturnRegisters *registers)
++{
++    NSMethodType *info = [signature _argInfo:0];
++#if __x86_64__
++    const unsigned char *classes = [signature _returnClasses];
++    if (classes[0] == InX87)
++    {
++        memcpy(value, registers->x87, info->size);
++        return;
++    }
++    int integers = 0, vectors = 0;
++    for (int i = 0; i < 2 && info->size > 8 * i; i++)
++    {
++        size_t part = MIN(info->size - 8 * i, 8);
++        if (classes[i] == InInteger)
++            memcpy(value + 8 * i, &registers->gpr[integers++], part);
++        else if (classes[i] == InSSE)
++            memcpy(value + 8 * i, &registers->sse[vectors++], part);
++    }
++#else
++    memcpy(value, registers->bytes, MIN(info->size, sizeof(registers->bytes)));
++#endif
++}
++
++int __NSExpectedReturn(NSMethodSignature *signature)
++{
++    NSMethodType *info = [signature _argInfo:0];
++#if __x86_64__
++    return [signature _returnClasses][0] == InX87 ? info->size / 16 : 0;
++#else
++    char type = *stripQualifiersAndComments(info->type);
++    return type == _C_STRUCT_B || type == _C_UNION_B ? (info->size == 8 ? _C_LNG_LNG : 0) : type;
++#endif
++}
+diff --git a/NSObjCRuntime.m b/NSObjCRuntime.m
+index 13faaeb..e4231a9 100644
+--- a/NSObjCRuntime.m
++++ b/NSObjCRuntime.m
+@@ -5,6 +5,7 @@
+ //  Copyright (c) 2014 Apportable. All rights reserved.
+ //
+ 
++#import <CoreFoundation/CFString.h>
+ #import <assert.h>
+ #import <objc/runtime.h>
+ 
+@@ -121,7 +122,7 @@ const char *__NSGetSizeAndAlignment(const char *decl, NSUInteger *size, NSUInteg
+ 
+         case _C_CHARPTR: {
+             *size += sizeof(char *);
+-            *alignment += sizeof(char *);
++            *alignment = MAX(*alignment, __alignof(char *));
+             break;
+         }
+ 
+@@ -260,10 +261,25 @@ const char *__NSGetSizeAndAlignment(const char *decl, NSUInteger *size, NSUInteg
+             break;
+         }
+ 
+-        case _C_BFLD: // TODO throw an exception on bitfields.
+-        case 'j': // Unsupported
++#if __LP64__
++        case 't':
++        case 'T': {
++            *size += sizeof(__int128);
++            *alignment = MAX(*alignment, __alignof(__int128));
++            break;
++        }
++#endif
++
++        case 'j': {
++            // A complex number is two of what follows.
++            decl = __NSGetSizeAndAlignment(decl, size, alignment, stripSizeHints);
++            *size *= 2;
++            break;
++        }
++
++        case _C_BFLD:
+         default: {
+-            @throw [NSException exceptionWithName:NSInvalidArgumentException reason:nil userInfo:nil];
++            [NSException raise:NSInvalidArgumentException format:(NSString *)CFSTR("unsupported type encoding spec '%c' in '%s'"), decl[-1], decl - 1];
+         }
+     }
+ 
 diff --git a/NSPropertyList.m b/NSPropertyList.m
 index 849cee8..98e6d0e 100644
 --- a/NSPropertyList.m
@@ -4822,4 +6020,61 @@ index 1a020de..6d70242 100644
 +    CFURLStopAccessingSecurityScopedResource([self _cfurl]);
  }
  
+ @end
+diff --git a/include/CoreFoundation/NSInvocationInternal.h b/include/CoreFoundation/NSInvocationInternal.h
+index 0db45eb..45d519f 100644
+--- a/include/CoreFoundation/NSInvocationInternal.h
++++ b/include/CoreFoundation/NSInvocationInternal.h
+@@ -1,17 +1,37 @@
++#import <CoreFoundation/CFBase.h>
++#import <Foundation/NSInvocation.h>
+ #import <objc/message.h>
+ 
+ #import <Block_private.h>
+ 
+ @class NSMethodSignature;
+ 
+-// Needs to be at least as large as:
+-// - 4 ints (for r0-r3)
+-// - 2 longs (for rdx/rax) and two doubles (for xmm0/xmm1)
+-// - long double
+-// So, max(16, 16 + 16, 80)
+-#define RET_SIZE_ARGS 80
++// The registers in which functions return.
++typedef struct {
++#if __x86_64__
++    uint64_t gpr[2]; // rax, rdx
++    uint64_t sse[2][2]; // xmm0, xmm1
++    uint8_t x87[2][16]; // st0, st1
++    uint64_t x87Count; // how many of the last to look at
++    uint64_t unused;
++#else
++    uint8_t bytes[16];
++#endif
++} __NSReturnRegisters;
+ 
+-void __invoke__(void *send, void *retdata, marg_list args, size_t len, char rettype);
++// Calls send with the frame, whose layout is that of __CF_forwarding_prep_0.
++// What to expect is the number of x87 values on x86_64, and a type elsewhere.
++void __invoke__(void *send, void *registers, marg_list args, size_t len, int expected);
++
++CF_PRIVATE int __NSExpectedReturn(NSMethodSignature *signature);
++
++// Between the value of an argument, counted from one, and the frame of a call.
++CF_PRIVATE void __NSPutArgument(NSMethodSignature *signature, NSUInteger index, const void *value, void *frame);
++CF_PRIVATE void __NSGetArgument(NSMethodSignature *signature, NSUInteger index, void *value, const void *frame);
++
++// Between a value and the registers that return it.
++CF_PRIVATE void __NSPutReturnValue(NSMethodSignature *signature, const void *value, __NSReturnRegisters *registers);
++CF_PRIVATE void __NSGetReturnValue(NSMethodSignature *signature, void *value, const __NSReturnRegisters *registers);
+ 
+ extern void _CF_forwarding_prep_0();
+ extern void _CF_forwarding_prep_1();
+@@ -21,6 +41,6 @@ extern void _CF_forwarding_prep_1();
+ - (instancetype)_initWithMethodSignature: (NSMethodSignature*)signature frame: (void*)frame;
+ - (void) invokeSuper;
+ - (void) invokeUsingIMP: (IMP) imp;
+-- (void **) _idxToArg: (NSUInteger) idx;
++- (void *) _idxToArg: (NSUInteger) idx;
+ - (void) _addAttachedObject: (id) object;
  @end
