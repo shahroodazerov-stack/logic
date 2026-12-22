@@ -21,11 +21,15 @@ set(audiotoolbox_sources
 	AudioComponentManager.mm
 	AudioComponentValidation.cpp
 	AudioUnitV3.mm
+	AudioUnitUtilities.cpp
 	AudioFileComponent.cpp
 	AudioFileFormats.cpp
 	ExtendedAudioFile.cpp
 	AudioFormat.cpp
 	MusicDevice.cpp
+	MusicFile.cpp
+	MusicPlayer.cpp
+	MusicSequence.cpp
 	AudioToolbox.cpp
 	AudioHardwareService.cpp
 )

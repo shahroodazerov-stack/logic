@@ -18,10 +18,15 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <AudioToolbox/AudioToolbox.h>
-#include <iostream>
+#include "Show.h"
 
-void CAShow(void* inObject)
+void CAShowFile(void* object, FILE* file)
 {
-	// TODO: print something useful
-	std::cout << "CAShow: " << inObject << std::endl;
+	if (!showGraph(object, file) && !showSequence(object, file))
+		fprintf(file, "%p: no AUGraph, MusicSequence, MusicTrack or MusicPlayer\n", object);
+}
+
+void CAShow(void* object)
+{
+	CAShowFile(object, stdout);
 }

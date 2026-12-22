@@ -8,7 +8,23 @@
 extern "C" {
 #endif
 
-typedef struct AUGraphData* AUGraph;
+enum
+{
+	kAUGraphErr_NodeNotFound = -10860,
+	kAUGraphErr_InvalidConnection = -10861,
+	kAUGraphErr_OutputNodeErr = -10862,
+	kAUGraphErr_CannotDoInCurrentContext = -10863,
+	kAUGraphErr_InvalidAudioUnit = -10864
+};
+
+/* AUNodeInteraction.nodeInteractionType */
+enum
+{
+	kAUNodeInteraction_Connection = 1,
+	kAUNodeInteraction_InputCallback = 2
+};
+
+typedef struct OpaqueAUGraph* AUGraph;
 typedef SInt32 AUNode;
 
 struct AudioUnitNodeConnection
@@ -79,6 +95,12 @@ OSStatus AUGraphUpdate(AUGraph inGraph, Boolean *outIsUpdated);
 OSStatus DisposeAUGraph(AUGraph inGraph);
 OSStatus NewAUGraph(AUGraph *outGraph);
 OSStatus AUGraphGetNodeInfo(AUGraph inGraph, AUNode inNode, struct ComponentDescription *outDescription, UInt32 *outClassDataSize, void * _Nullable *outClassData, AudioUnit  _Nullable *outAudioUnit);
+OSStatus AUGraphNewNodeSubGraph(AUGraph inGraph, AUNode *outNode);
+
+OSStatus AUGraphGetNodeInfoSubGraph(AUGraph inGraph, AUNode inNode, AUGraph _Nullable *outSubGraph);
+
+OSStatus AUGraphIsNodeSubGraph(AUGraph inGraph, AUNode inNode, Boolean *outFlag);
+
 OSStatus AudioUnitAddPropertyListener(AudioUnit inUnit, AudioUnitPropertyID inID, AudioUnitPropertyListenerProc inProc, void *inProcUserData);
 
 #ifdef __cplusplus

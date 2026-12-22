@@ -89,6 +89,7 @@ inline std::string installComponent(const std::string& name, const FixtureCompon
 	copyfile((fixtureDirectory() + "/fixture_audiounits").c_str(), (staged + "/Contents/MacOS/fixture").c_str(), nullptr, COPYFILE_DATA);
 	chmod((staged + "/Contents/MacOS/fixture").c_str(), 0755);
 	writeText(staged + "/Contents/Info.plist", infoPlist("fixture", "org.darlinghq.fixture." + std::to_string(std::hash<std::string>()(name)), componentList(components, count)));
+	removefile(bundle.c_str(), nullptr, REMOVEFILE_RECURSIVE);
 	if (rename(staged.c_str(), bundle.c_str()) != 0)
 		perror("rename");
 	return bundle;

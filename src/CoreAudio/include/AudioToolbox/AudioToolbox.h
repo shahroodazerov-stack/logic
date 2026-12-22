@@ -11,6 +11,8 @@
 #include <AudioToolbox/AudioUnit.h>
 #include <AudioToolbox/ExtendedAudioFile.h>
 #include <AudioToolbox/MusicDevice.h>
+#include <AudioToolbox/MusicPlayer.h>
+#include <AudioToolbox/AudioUnitUtilities.h>
 #include <AudioToolbox/AudioCodec.h>
 #include <AudioToolbox/AudioHardwareService.h>
 
@@ -19,6 +21,7 @@
 #include <CarbonCore/Components.h>
 
 // OpenAL expects this
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -27,6 +30,7 @@ extern "C" {
 #endif
 
 extern void CAShow(void* inObject);
+extern void CAShowFile(void* inObject, FILE* inFile);
 
 #ifdef __cplusplus
 }
