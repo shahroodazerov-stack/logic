@@ -30,9 +30,9 @@ extern "C" {
 enum {
 	kAudioComponentFlag_Unsearchable = 1,
 	kAudioComponentFlag_SandboxSafe = 2,
-	kAudioComponentFlag_IsV3AudioUnit = 3,
-	kAudioComponentFlag_RequiresAsyncInstantiation = 4,
-	kAudioComponentFlag_CanLoadInProcess = 8,
+	kAudioComponentFlag_IsV3AudioUnit = 4,
+	kAudioComponentFlag_RequiresAsyncInstantiation = 8,
+	kAudioComponentFlag_CanLoadInProcess = 0x10,
 };
 typedef UInt32 AudioComponentFlags;
 
@@ -51,6 +51,16 @@ typedef struct {
 	UInt32 componentFlagsMask;
 } AudioComponentDescription;
 #pragma pack(pop)
+
+enum {
+	kAudioComponentErr_InstanceInvalidated = -66749,
+	kAudioComponentErr_DuplicateDescription = -66752,
+	kAudioComponentErr_UnsupportedType = -66751,
+	kAudioComponentErr_TooManyInstances = -66750,
+	kAudioComponentErr_NotPermitted = -66748,
+	kAudioComponentErr_InitializationTimedOut = -66747,
+	kAudioComponentErr_InvalidFormat = -66746,
+};
 
 typedef struct OpaqueAudioComponent* AudioComponent;
 typedef struct ComponentInstanceRecord* AudioComponentInstance;
@@ -113,9 +123,19 @@ enum {
 };
 typedef UInt32 AudioComponentValidationResult;
 
+// Keys of the dictionary returned by AudioComponentCopyConfigurationInfo
+#define kAudioUnitConfigurationInfo_HasCustomView "HasCustomView"
+#define kAudioUnitConfigurationInfo_ChannelConfigurations "ChannelConfigurations"
+#define kAudioUnitConfigurationInfo_InitialInputs "InitialInputs"
+#define kAudioUnitConfigurationInfo_InitialOutputs "InitialOutputs"
+#define kAudioUnitConfigurationInfo_IconURL "IconURL"
+#define kAudioUnitConfigurationInfo_BusCountWritable "BusCountWritable"
+#define kAudioUnitConfigurationInfo_SupportedChannelLayoutTags "SupportedChannelLayoutTags"
+
 #define kAudioComponentConfigurationInfo_ValidationResult "ValidationResult"
 #define kAudioComponentValidationParameter_TimeOut "TimeOut"
 #define kAudioComponentValidationParameter_ForceValidation "ForceValidation"
+#define kAudioComponentValidationParameter_LoadOutOfProcess "LoadOutOfProcess"
 
 OSStatus AudioComponentValidate(AudioComponent component, CFDictionaryRef validationParams, AudioComponentValidationResult* result);
 

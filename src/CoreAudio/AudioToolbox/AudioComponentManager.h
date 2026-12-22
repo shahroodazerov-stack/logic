@@ -20,79 +20,107 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef _AT_AUDIO_COMPONENT_MANAGER_H
 #define _AT_AUDIO_COMPONENT_MANAGER_H
 #include <AudioToolbox/AudioComponent.h>
-#include <CoreFoundation/CFBundle.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <sys/stat.h>
+#include <atomic>
+#include <map>
 #include <mutex>
-#include <unordered_map>
-#include <stdint.h>
 #include <string>
-#include <memory>
 #include <vector>
+#include <stdint.h>
 
 class __attribute__((visibility("hidden"))) AudioComponentManager
 {
-private:
-	AudioComponentManager();
-	void discoverComponents();
-	void discoverComponents(const char* dir);
-	void analyzeComponent(CFBundleRef bundle);
-
-	static CFBundleRef bundleFromPath(const char* path);
-
-	struct RegisteredComponent
-	{
-		AudioComponent id;
-		AudioComponentDescription desc;
-		std::string name;
-		uint32_t version;
-		AudioComponentFactoryFunction factory;
-		AudioComponentFlags flags = 0;
-
-		CFBundleRef loadedBundle = nullptr;
-		std::string bundlePath, entryPointName;
-
-		int instances = 0;
-	};
-	
-	RegisteredComponent* getById(AudioComponent component);
 public:
+	struct Registration
+	{
+		AudioComponentDescription desc = {};
+		std::string name;
+		uint32_t version = 0;
+		AudioComponentFactoryFunction factory = nullptr;
+
+		// Only for components found on disk
+		std::string bundlePath, entryPointName, iconName;
+		// Audio Unit extensions (version 3) name a principal class instead of a factory
+		std::string principalClass, extensionIdentifier;
+	};
+
 	static AudioComponentManager* instance();
+
 	// Returns true if it looks like an instance managed by this class.
 	// False means it is probably managed by the Carbon Component Manager.
-	static bool isOurInstance(AudioComponentInstance instance);
-	static bool isOurInstance(AudioComponent component);
+	static bool isOurInstance(const void* handle) { return uint32_t(uintptr_t(handle)) & 0x80000000; }
 
-	AudioComponent registerComponent(const AudioComponentDescription* desc, const char* name,
-		uint32_t version, AudioComponentFactoryFunction factory);
-	AudioComponent registerComponent(const AudioComponentDescription* desc, const char* name,
-		uint32_t version, const char* bundlePath, const char* entryPointName, AudioComponentFlags flags);
+	AudioComponent registerComponent(Registration reg);
+
+	// Next registered component after `after` (or the first one if null) that matches.
+	AudioComponent findNext(AudioComponent after, const AudioComponentDescription* desc);
+	uint32_t count(const AudioComponentDescription* desc);
+	bool contains(const AudioComponentDescription* desc);
+
+	OSStatus copyRegistration(AudioComponent c, Registration* out);
 
 	OSStatus instantiate(AudioComponent c, AudioComponentInstance* out);
 	OSStatus dispose(AudioComponentInstance instance);
 
-	AudioComponentPlugInInterface* instanceInterface(AudioComponentInstance instance);
+	// These two are callable on the render thread: no locks, no allocation.
+	static AudioComponentPlugInInterface* instanceInterface(AudioComponentInstance instance);
+	static AudioComponent getComponent(AudioComponentInstance instance);
 
-	std::vector<AudioComponent> findMatching(const AudioComponentDescription* cd);
+	// Looks for component bundles that appeared, changed or went away.
+	void rescan();
 
-	OSStatus getDescription(AudioComponent c, AudioComponentDescription* out);
-	OSStatus getName(AudioComponent c, const char** name);
-	OSStatus getVersion(AudioComponent c, uint32_t* version);
+	void setExtensionComponents(CFStringRef extension, CFArrayRef components);
+	CFArrayRef copyExtensionComponents(CFStringRef extension);
 
-	AudioComponent getComponent(AudioComponentInstance instance);
 private:
+	AudioComponentManager() = default;
 
-	std::unordered_map<AudioComponent, RegisteredComponent> m_components;
-	uint32_t m_nextComponentId = 0x4000 | 0x80000000;
-	std::recursive_mutex m_componentsMutex;
-
-	struct ComponentInstanceData
+	struct Component
 	{
-		AudioComponent component;
-		AudioComponentPlugInInterface* object;
+		Registration reg;
+		AudioComponent id;
+		bool registered = true; // false once the bundle is gone; live instances still refer to it
 	};
+	struct Bundle
+	{
+		struct timespec modified;
+		off_t size;
+		std::vector<AudioComponent> components;
+		CFStringRef extension = nullptr;
+	};
+	typedef std::map<std::string, struct timespec> Directories;
 
-	std::unordered_map<AudioComponentInstance, ComponentInstanceData> m_componentInstances;
-	uint32_t m_nextComponentInstanceId = 0x1000 | 0x80000000;
-	std::recursive_mutex m_componentInstancesMutex;
+	void scanDirectory(const std::string& dir, const char* extension, Directories& seen, std::vector<std::string>& found);
+	void loadBundle(const std::string& path, Bundle& bundle);
+	void registerComponents(CFArrayRef components, const std::string& path, bool extension, const std::string& principal, Bundle& bundle);
+	void unregister(Bundle& bundle);
+	Component* getById(AudioComponent component);
+	AudioComponentFactoryFunction loadFactory(Component& c);
+
+	std::recursive_mutex m_mutex;
+	std::map<uintptr_t, Component> m_components;
+	uint32_t m_nextComponentId = 0x80004000;
+	// Everything matching goes through this order: registration order, except that
+	// versions of the same component come newest first.
+	std::vector<Component*> m_order;
+
+	Directories m_directories;
+	std::map<std::string, Bundle> m_bundles;
+	bool m_scanned = false;
+
+	struct Slot
+	{
+		std::atomic<uint32_t> id;
+		std::atomic<AudioComponentPlugInInterface*> object;
+		std::atomic<AudioComponent> component;
+	};
+	enum { kSlotBits = 16, kSlots = 1 << kSlotBits };
+	static Slot s_slots[kSlots];
+	static const Slot* slot(AudioComponentInstance instance);
+
+	std::mutex m_slotsMutex;
+	uint32_t m_nextSlot = 0, m_generation = 1;
 };
 
 #endif

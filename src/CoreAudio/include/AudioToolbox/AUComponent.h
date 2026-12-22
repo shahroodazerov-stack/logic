@@ -148,7 +148,6 @@ enum {
  kAudioUnitErr_InvalidOfflineRender = -10848,
  kAudioUnitErr_Unauthorized = -10847,
     kAudioUnitErr_MIDIOutputBufferFull = -66753,
-    kAudioComponentErr_InstanceInvalidated = -66749,
  kAudioUnitErr_RenderTimeout = -66745,
  kAudioUnitErr_ExtensionNotFound = -66744
 };
@@ -272,6 +271,12 @@ AudioUnitRemovePropertyListenerWithUserData(
          AudioUnitPropertyID inID,
          AudioUnitPropertyListenerProc inProc,
          void * _Nullable inProcUserData);
+
+// Deprecated: removes every registration of inProc for the property
+extern OSStatus
+AudioUnitRemovePropertyListener( AudioUnit inUnit,
+         AudioUnitPropertyID inID,
+         AudioUnitPropertyListenerProc inProc);
 
 extern OSStatus
 AudioUnitAddRenderNotify( AudioUnit inUnit,

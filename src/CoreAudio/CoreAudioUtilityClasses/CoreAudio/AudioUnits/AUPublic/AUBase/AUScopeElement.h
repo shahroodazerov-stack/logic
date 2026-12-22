@@ -121,6 +121,18 @@ public:
 	AudioUnitParameterValue		GetValue() const {return mValue1;};	// only valid if immediate event type
 /*! @method GetEndValue */
 	AudioUnitParameterValue		GetEndValue() const {return mValue2;};	// only valid if immediate event type
+/*! @method Settle */
+	// a ramp is only defined for the slice it was scheduled for; keep the value it reached
+	void						Settle()
+								{
+									if (mEventType == kParameterEvent_Ramped) {
+										SInt32 frames = (SInt32)mSliceDurationFrames - mBufferOffset;
+										if (frames >= (SInt32)mDurationInFrames)
+											SetValue(mValue2);
+										else
+											SetValue(mValue1 + (mValue2 - mValue1) * frames / mDurationInFrames);
+									}
+								}
 /*! @method SetValue */
 	void						SetValue(AudioUnitParameterValue inValue) 
 								{
@@ -229,6 +241,9 @@ public:
 													AudioUnitParameterValue &	outEndValue,
 													AudioUnitParameterValue &	outValuePerFrameDelta );
 													
+/*! @method SettleParameter */
+	void						SettleParameter(AudioUnitParameterID paramID) { if (HasParameterID(paramID)) GetParamEvent(paramID).Settle(); }
+
 /*! @method GetEndValue */
 	AudioUnitParameterValue		GetEndValue(	AudioUnitParameterID		paramID);
 
@@ -261,7 +276,7 @@ public:
 	virtual AUIOElement*		AsIOElement () { return NULL; }
 	
 protected:
-	inline ParameterMapEvent&	GetParamEvent(AudioUnitParameterID paramID);
+	ParameterMapEvent&	GetParamEvent(AudioUnitParameterID paramID);
 	
 private:
 	typedef std::map<AudioUnitParameterID, ParameterMapEvent, std::less<AudioUnitParameterID> > ParameterMap;

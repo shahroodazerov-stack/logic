@@ -19,6 +19,8 @@ set(audiotoolbox_sources
 	AUGraph.cpp
 	AudioComponent.mm
 	AudioComponentManager.mm
+	AudioComponentValidation.cpp
+	AudioUnitV3.mm
 	AudioFileComponent.cpp
 	AudioFileFormats.cpp
 	ExtendedAudioFile.cpp
@@ -55,7 +57,7 @@ add_framework(AudioUnit
 	VERSION ${FRAMEWORK_AUDIOUNIT_VERSION}
 
 	SOURCES
-		empty.c
+		AudioUnitVersion.c
 
 	DEPENDENCIES
 		AudioToolbox

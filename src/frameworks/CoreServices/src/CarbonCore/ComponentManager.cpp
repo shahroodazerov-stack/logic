@@ -23,6 +23,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <CarbonCore/MacMemory.h>
 #include <dirent.h>
 #include <cstdlib>
+#include <limits.h>
 #include <CoreFoundation/CFBundle.h>
 #include <CoreFoundation/CFURL.h>
 #include <CoreFoundation/CFString.h>
@@ -56,6 +57,7 @@ void ComponentManager::discoverComponents()
 {
 	discoverComponents("/System/Library/Components");
 	discoverComponents("/Library/Components");
+	discoverComponents("/Library/Audio/Plug-Ins/Components");
 
 	const char* home = ::getenv("HOME");
 	if (home != NULL)
@@ -94,6 +96,8 @@ void ComponentManager::discoverComponents(const char* dir)
 void ComponentManager::analyzeComponent(CFBundleRef bundle)
 {
 	ResFileRefNum resFile = resFileForBundle(bundle);
+	if (resFile == kResFileNotOpened)
+		return;
 	analyzeComponent(bundle, resFile);
 	CloseResFile(resFile);
 }
@@ -125,6 +129,14 @@ OSStatus ComponentManager::resFileForComponent(Component c, ResFileRefNum* resFi
 	return noErr;
 }
 
+static std::string copyPath(CFURLRef url)
+{
+	char path[PATH_MAX];
+	if (!CFURLGetFileSystemRepresentation(url, true, (UInt8*) path, sizeof(path)))
+		return std::string();
+	return path;
+}
+
 ResFileRefNum ComponentManager::resFileForBundle(CFBundleRef bundle)
 {
 	OSStatus status;
@@ -133,10 +145,11 @@ ResFileRefNum ComponentManager::resFileForBundle(CFBundleRef bundle)
 	CFURLRef url = CFBundleCopyExecutableURL(bundle);
 	if (url != nullptr)
 	{
-		CFStringRef filePath = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
+		const std::string filePath = copyPath(url);
+		CFRelease(url);
 
 		// Check for a resource fork to analyze
-		status = FSPathMakeRef((const uint8_t*) CFStringGetCStringPtr(filePath, kCFStringEncodingUTF8), &fsref, nullptr);
+		status = FSPathMakeRef((const uint8_t*) filePath.c_str(), &fsref, nullptr);
 
 		if (status == noErr)
 		{
@@ -149,14 +162,10 @@ ResFileRefNum ComponentManager::resFileForBundle(CFBundleRef bundle)
 
 			if (status == noErr)
 			{
-				CFRelease(filePath);
-				CFRelease(url);
 				return resFile;
 			}
 		}
 
-		CFRelease(filePath);
-		CFRelease(url);
 	}
 
 	CFURLRef bundleUrl = CFBundleCopyBundleURL(bundle);
@@ -172,9 +181,10 @@ ResFileRefNum ComponentManager::resFileForBundle(CFBundleRef bundle)
 	// Check for a resource file
 	if (url != nullptr)
 	{
-		CFStringRef filePath = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
+		const std::string filePath = copyPath(url);
+		CFRelease(url);
 
-		status = FSPathMakeRef((const uint8_t*) CFStringGetCStringPtr(filePath, kCFStringEncodingUTF8), &fsref, nullptr);
+		status = FSPathMakeRef((const uint8_t*) filePath.c_str(), &fsref, nullptr);
 
 		if (status == noErr)
 		{
@@ -191,8 +201,6 @@ ResFileRefNum ComponentManager::resFileForBundle(CFBundleRef bundle)
 			}
 		}
 
-		CFRelease(filePath);
-		CFRelease(url);
 	}
 
 	return kResFileNotOpened;
@@ -309,13 +317,10 @@ void ComponentManager::analyzeComponent(CFBundleRef bundle, ResFileRefNum resFil
 			if (!entryPoint.empty())
 			{
 				CFURLRef url = CFBundleCopyBundleURL(bundle);
-				CFStringRef cfpath = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
-
+				const std::string path = copyPath(url);
 				CFRelease(url);
 
-				const char* path = CFStringGetCStringPtr(cfpath, kCFStringEncodingUTF8);
-				registerComponent(&cd, thng.RegistrationFlags, path, entryPoint.c_str(), name.c_str(), info.c_str(), nullptr);
-				CFRelease(cfpath);
+				registerComponent(&cd, thng.RegistrationFlags, path.c_str(), entryPoint.c_str(), name.c_str(), info.c_str(), nullptr);
 			}
 		}
 	}

@@ -21,18 +21,18 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #define _COMPONENT_DISPATCH_H
 #include "AudioComponentManager.h"
 #include <CarbonCore/Components.h>
+#include <CarbonCore/MacErrors.h>
+#include <string.h>
 
-template <typename First, typename... Rest>
-void assignParams(ComponentParameters* cp, size_t totalArgs, size_t argumentIndex, First arg, Rest... rest)
+// Component Manager parameters are pointer-sized slots, in order on 64-bit and in
+// reverse on 32-bit. Values keep their own representation, floating point included.
+template <typename T>
+inline long componentParam(T value)
 {
-#if __LP64__
-    cp->params[argumentIndex] = long(arg);
-#else
-    cp->params[totalArgs - argumentIndex - 1] = long(arg);
-#endif
-
-    if constexpr (sizeof...(Rest) > 0)
-        assignParams(cp, totalArgs, argumentIndex+1, rest...);
+    long slot = 0;
+    static_assert(sizeof(T) <= sizeof(long));
+    memcpy(&slot, &value, sizeof(T));
+    return slot;
 }
 
 template <typename ...Args>
@@ -40,30 +40,38 @@ OSStatus dispatchCall(AudioComponentInstance inUnit, SInt16 sel, Args... args)
 {
     if (AudioComponentManager::isOurInstance(inUnit))
     {
-        AudioComponentPlugInInterface* iface = AudioComponentManager::instance()->instanceInterface(inUnit);
+        AudioComponentPlugInInterface* iface = AudioComponentManager::instanceInterface(inUnit);
+        if (!iface)
+            return badComponentInstance;
+
+        // The plug-in's method has a fixed prototype. Calling it through the variadic
+        // type would promote float arguments to double.
         AudioComponentMethod method = iface->Lookup(sel);
-        if (method != nullptr)
-            return method(iface, args...);
-        else
+        if (!method)
             return badComponentSelector;
+        return reinterpret_cast<OSStatus (*)(void*, Args...)>(method)(iface, args...);
     }
-    else
+
+    if (!inUnit)
+        return badComponentInstance;
+
+    constexpr size_t totalArgs = sizeof...(Args) + 1;
+    const long values[totalArgs] = { componentParam(inUnit), componentParam(args)... };
+    alignas(ComponentParameters) char storage[sizeof(ComponentParameters) + totalArgs * sizeof(long)];
+    ComponentParameters* cp = reinterpret_cast<ComponentParameters*>(storage);
+
+    for (size_t i = 0; i < totalArgs; i++)
     {
-        ComponentParameters* cp = (ComponentParameters*) alloca(sizeof(ComponentParameters) + sizeof...(Args) * sizeof(long));
-        constexpr size_t totalArgs = sizeof...(Args)+1;
-
-        assignParams(cp, totalArgs, 0, inUnit);
-
-        if constexpr (totalArgs > 1)
-            assignParams(cp, totalArgs, 1, args...);
-
-        cp->paramSize = totalArgs * sizeof(long);
-        cp->what = sel;
-        cp->flags = 0;
-
-        return CallComponentDispatch(cp);
+#if __LP64__
+        cp->params[i] = values[i];
+#else
+        cp->params[totalArgs - i - 1] = values[i];
+#endif
     }
+    cp->paramSize = totalArgs * sizeof(long);
+    cp->what = sel;
+    cp->flags = 0;
+    return CallComponentDispatch(cp);
 }
 
 #endif
-

@@ -246,7 +246,7 @@ OSStatus			AUBase::DoInitialize()
 		result = Initialize();
 		if (result == noErr) {
 			if (CanScheduleParameters())
-				mParamList.reserve(24);
+				mParamList.reserve(1024);
 			mHasBegunInitializing = true;
 			ReallocateBuffers();	// calls CreateElements()
 			mInitialized = true;	// signal that it's okay to render
@@ -1262,7 +1262,10 @@ OSStatus 	AUBase::ScheduleParameter (	const AudioUnitParameterEvent 		*inParamet
 		
 	for (UInt32 i = 0; i < inNumEvents; ++i) 
 	{
-		if (inParameterEvent[i].eventType == kParameterEvent_Immediate)
+		// An event further into the next buffer takes effect there, not from its start
+		// (ProcessForScheduledParams leaves its value in place).
+		if (inParameterEvent[i].eventType == kParameterEvent_Immediate
+			&& !(canScheduleParameters && mInitialized && inParameterEvent[i].eventValues.immediate.bufferOffset > 0))
 		{
 			SetParameter (inParameterEvent[i].parameter,
 							inParameterEvent[i].scope, 
@@ -1307,7 +1310,11 @@ OSStatus 	AUBase::ProcessForScheduledParams(	ParameterEventList		&inParamList,
 
 
 	// sort the ParameterEventList by startBufferOffset
-	std::sort(inParamList.begin(), inParamList.end(), SortParameterEventList);
+	// (insertion sort: events with equal offsets stay in the order they were scheduled in,
+	// and nothing is allocated on the render thread)
+	for (size_t i = 1; i < inParamList.size(); ++i)
+		for (size_t j = i; j > 0 && SortParameterEventList(inParamList[j], inParamList[j - 1]); --j)
+			std::swap(inParamList[j], inParamList[j - 1]);
 
 	ParameterEventList::iterator iter = inParamList.begin();
 	
@@ -1388,7 +1395,12 @@ OSStatus 	AUBase::ProcessForScheduledParams(	ParameterEventList		&inParamList,
 										currentStartFrame,
 										framesThisTime,
 										inFramesToProcess );
-								
+
+		for (ParameterEventList::iterator iter3 = inParamList.begin(); iter3 != inParamList.end(); iter3++)
+			if (iter3->eventType == kParameterEvent_Ramped)
+				if (AUElement *element = GetElement(iter3->scope, iter3->element))
+					element->SettleParameter(iter3->parameter);
+
 		if(result != noErr) break;
 		
 		framesRemaining -= framesThisTime;

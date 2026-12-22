@@ -99,6 +99,15 @@ AudioUnitRemovePropertyListenerWithUserData(
 }
 
 OSStatus
+AudioUnitRemovePropertyListener(
+    AudioUnit inUnit,
+    AudioUnitPropertyID inID,
+    AudioUnitPropertyListenerProc inProc)
+{
+    return dispatchCall(inUnit, kAudioUnitRemovePropertyListenerSelect, inID, inProc);
+}
+
+OSStatus
 AudioUnitAddRenderNotify(AudioUnit inUnit,
          AURenderCallback inProc,
          void * _Nullable inProcUserData)
@@ -161,8 +170,7 @@ AudioUnitProcess (AudioUnit inUnit,
          UInt32 inNumberFrames,
          AudioBufferList * ioData)
 {
-    // TODO
-    return unimpErr;
+    return dispatchCall(inUnit, kAudioUnitProcessSelect, ioActionFlags, inTimeStamp, inNumberFrames, ioData);
 }
 
 OSStatus
@@ -175,8 +183,8 @@ AudioUnitProcessMultiple(AudioUnit inUnit,
          UInt32 inNumberOutputBufferLists,
          AudioBufferList * _Nonnull * _Nonnull ioOutputBufferLists)
 {
-    // TODO
-    return unimpErr;
+    return dispatchCall(inUnit, kAudioUnitProcessMultipleSelect, ioActionFlags, inTimeStamp, inNumberFrames,
+        inNumberInputBufferLists, inInputBufferLists, inNumberOutputBufferLists, ioOutputBufferLists);
 }
 
 OSStatus
@@ -190,14 +198,17 @@ AudioUnitReset(AudioUnit inUnit,
 OSStatus
 AudioUnitExtensionSetComponentList(CFStringRef extensionIdentifier, _Nullable CFArrayRef audioComponentInfo)
 {
-    // TODO
-    return unimpErr;
+    if (!extensionIdentifier || CFGetTypeID(extensionIdentifier) != CFStringGetTypeID())
+        return kAudio_ParamError;
+    if (audioComponentInfo && CFGetTypeID(audioComponentInfo) != CFArrayGetTypeID())
+        return kAudio_ParamError;
+    AudioComponentManager::instance()->setExtensionComponents(extensionIdentifier, audioComponentInfo);
+    return noErr;
 }
 
 _Nullable CFArrayRef
 AudioUnitExtensionCopyComponentList(CFStringRef extensionIdentifier)
 {
-    // TODO
-    return nullptr;
+    return extensionIdentifier ? AudioComponentManager::instance()->copyExtensionComponents(extensionIdentifier) : nullptr;
 }
 

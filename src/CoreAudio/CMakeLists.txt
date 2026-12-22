@@ -32,6 +32,7 @@ add_subdirectory(AudioToolbox)
 add_subdirectory(CoreAudioComponent)
 add_subdirectory(AFAVFormatComponent)
 add_subdirectory(AudioFileTools)
+add_subdirectory(auval)
 
 generate_sdk_framework(AudioToolbox
     VERSION ${FRAMEWORK_AUDIOTOOLBOX_VERSION}

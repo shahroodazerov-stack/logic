@@ -66,7 +66,7 @@ void	AUElement::UseIndexedParameters(int inNumberOfParameters)
 //	Helper method.
 //	returns the ParameterMapEvent object associated with the paramID
 //
-inline ParameterMapEvent&	AUElement::GetParamEvent(AudioUnitParameterID paramID)
+ParameterMapEvent&	AUElement::GetParamEvent(AudioUnitParameterID paramID)
 {
 	ParameterMapEvent *event;
 	
