@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2019 Lubos Dolezel
+ Copyright (C) 2026 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,8 +17,16 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Foundation/Foundation.h>
+#ifndef __MIDIBluetoothConnection_h__
+#define __MIDIBluetoothConnection_h__
 
-@interface MIDICIProfile : NSObject
+#include <CoreMIDI/MIDIServices.h>
 
-@end
+CF_EXTERN_C_BEGIN
+
+extern OSStatus MIDIBluetoothDriverActivateAllConnections(void) API_AVAILABLE(macos(13.0));
+extern OSStatus MIDIBluetoothDriverDisconnect(CFStringRef uuid) API_AVAILABLE(macos(13.0));
+
+CF_EXTERN_C_END
+
+#endif

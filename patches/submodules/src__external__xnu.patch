@@ -45,6 +45,28 @@ index fcba08d..9540e80 100644
  };
  
  struct bsd_ucontext
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/network/duct.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/network/duct.h
+index 5bd1a24..312084a 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/network/duct.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/helper/network/duct.h
+@@ -18,8 +18,17 @@ struct sockaddr_fixup
+ 	};
+ };
+ 
++// Room for any address Linux returns, zero-terminated local paths included.
++struct linux_sockaddr_buffer
++{
++	struct sockaddr_fixup address;
++	char room[128 - sizeof(struct sockaddr_fixup) + 8];
++};
++
+ unsigned long sockaddr_fixup_size_from_bsd(const void* bsd_sockaddr, int bsd_sockaddr_len);
+ int sockaddr_fixup_from_bsd(struct sockaddr_fixup* out, const void* bsd_sockaddr, int bsd_sockaddr_len);
+ int sockaddr_fixup_from_linux(struct sockaddr_fixup* out, const void* linux_sockaddr, int linux_sockaddr_len);
++// Gives an address returned by Linux to a caller whose buffer has *to_len bytes.
++void sockaddr_to_guest(struct linux_sockaddr_buffer* from, int linux_len, void* to, int* to_len);
+ 
+ #endif // NETWORK_DUCT_H
 diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h
 index 0ac40d7..f2ba106 100644
 --- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h
@@ -355,6 +377,253 @@ index a26ae39..761ef81 100644
  	movq    ___bsd_syscall_table@GOTPCREL(%rip), %r10
  	movq	(%r10,%rax,8), %r10
  	test	%r10, %r10
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c
+index cda4025..34c1e1b 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c
+@@ -63,3 +63,34 @@ int sockaddr_fixup_from_linux(struct sockaddr_fixup* out, const void* linux_sock
+ 
+ 	return ret;
+ }
++
++void sockaddr_to_guest(struct linux_sockaddr_buffer* from, int linux_len, void* to, int* to_len) {
++	struct sockaddr_fixup* address = &from->address;
++	int len = linux_len;
++
++	if (to == NULL || to_len == NULL)
++		return;
++
++	if (linux_len >= (int) sizeof(address->linux_family)) {
++		if (address->linux_family == LINUX_PF_LOCAL) {
++			if (linux_len > (int) sizeof(address->linux_family) && address->sun_path[0] != '\0')
++				len = sockaddr_fixup_from_linux(address, address, linux_len);
++			else
++				len = -1;
++
++			// BSD gives a local socket without a path a bare 16 byte address.
++			if (len < 0) {
++				len = 16;
++				memset(from, 0, sizeof(*from));
++				address->bsd_family = PF_LOCAL;
++				address->bsd_length = len;
++			}
++		} else {
++			len = sockaddr_fixup_from_linux(address, address, linux_len);
++		}
++	}
++
++	// Cut to the caller's buffer, but report the full length.
++	memcpy(to, from, len < *to_len ? len : *to_len);
++	*to_len = len;
++}
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/accept.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/accept.c
+index 4daa631..0b8a92b 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/accept.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/accept.c
+@@ -22,21 +22,20 @@ long sys_accept(int fd, void* from, int* socklen)
+ long sys_accept_nocancel(int fd, void* from, int* socklen)
+ {
+ 	int ret;
+-	struct sockaddr_fixup* fixed;
++	struct linux_sockaddr_buffer address = {};
++	int len = 128;
+ 
+ #ifdef __NR_socketcall
+-	ret = LINUX_SYSCALL(__NR_socketcall, LINUX_SYS_ACCEPT, ((long[6]) { fd, from, socklen }));
++	ret = LINUX_SYSCALL(__NR_socketcall, LINUX_SYS_ACCEPT, ((long[6]) { fd, &address, &len }));
+ #else
+-	ret = LINUX_SYSCALL(__NR_accept, fd, from, socklen);
++	ret = LINUX_SYSCALL(__NR_accept, fd, &address, &len);
+ #endif
+ 
+ 	if (ret < 0)
+ 		ret = errno_linux_to_bsd(ret);
+ 	else
+ 	{
+-		fixed = (struct sockaddr_fixup*) from;
+-		fixed->bsd_family = sfamily_linux_to_bsd(fixed->linux_family);
+-		fixed->bsd_length = *socklen;
++		sockaddr_to_guest(&address, len, from, socklen);
+ 
+ 		// on macOS (and BSD), accept-ed sockets inherit O_NONBLOCK
+ 		int parent_flags = sys_fcntl_nocancel(fd, F_GETFL, 0);
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/getpeername.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/getpeername.c
+index c1aa7c5..fcd7bd6 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/getpeername.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/getpeername.c
+@@ -15,24 +15,20 @@ extern char *strncpy(char *dest, const char *src, __SIZE_TYPE__ n);
+ long sys_getpeername(int fd, void* asa, int* socklen)
+ {
+ 	int ret;
+-	struct sockaddr_fixup* fixed;
++	struct linux_sockaddr_buffer address = {};
++	int len = 128;
+ 
+ #ifdef __NR_socketcall
+ 	ret = LINUX_SYSCALL(__NR_socketcall, LINUX_SYS_GETPEERNAME,
+-		((long[6]) { fd, asa, socklen }));
++		((long[6]) { fd, &address, &len }));
+ #else
+-	ret = LINUX_SYSCALL(__NR_getpeername, fd, asa, socklen);
++	ret = LINUX_SYSCALL(__NR_getpeername, fd, &address, &len);
+ #endif
+ 
+ 	if (ret < 0)
+ 		ret = errno_linux_to_bsd(ret);
+ 	else
+-	{
+-		fixed = (struct sockaddr_fixup*) asa;
+-		ret = *socklen = sockaddr_fixup_from_linux(fixed, asa, *socklen);
+-		if (ret > 0)
+-			ret = 0;
+-	}
++		sockaddr_to_guest(&address, len, asa, socklen);
+ 
+ 	return ret;
+ }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/getsockname.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/getsockname.c
+index 6627216..7590642 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/getsockname.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/getsockname.c
+@@ -15,24 +15,20 @@ extern char *strncpy(char *dest, const char *src, __SIZE_TYPE__ n);
+ long sys_getsockname(int fd, void* asa, int* socklen)
+ {
+ 	int ret;
+-	struct sockaddr_fixup* fixed;
++	struct linux_sockaddr_buffer address = {};
++	int len = 128;
+ 
+ #ifdef __NR_socketcall
+ 	ret = LINUX_SYSCALL(__NR_socketcall, LINUX_SYS_GETSOCKNAME,
+-			((long[6]) { fd, asa, socklen }));
++			((long[6]) { fd, &address, &len }));
+ #else
+-	ret = LINUX_SYSCALL(__NR_getsockname, fd, asa, socklen);
++	ret = LINUX_SYSCALL(__NR_getsockname, fd, &address, &len);
+ #endif
+ 
+ 	if (ret < 0)
+ 		ret = errno_linux_to_bsd(ret);
+ 	else
+-	{
+-		fixed = (struct sockaddr_fixup*) asa;
+-		ret = *socklen = sockaddr_fixup_from_linux(fixed, asa, *socklen);
+-		if (ret > 0)
+-			ret = 0;
+-	}
++		sockaddr_to_guest(&address, len, asa, socklen);
+ 
+ 	return ret;
+ }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/recvfrom.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/recvfrom.c
+index 1419bed..7257333 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/recvfrom.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/recvfrom.c
+@@ -23,25 +23,22 @@ long sys_recvfrom_nocancel(int fd, void* buf, unsigned long len,
+ 		int flags, void* from, int* socklen)
+ {
+ 	int ret, linux_flags;
+-	struct sockaddr_fixup* fixed;
++	struct linux_sockaddr_buffer address = {};
++	int address_len = 128;
+ 
+ 	linux_flags = msgflags_bsd_to_linux(flags);
+ 
+ #ifdef __NR_socketcall
+ 	ret = LINUX_SYSCALL(__NR_socketcall, LINUX_SYS_RECVFROM, ((long[6]) { fd, buf, len,
+-			flags, from, socklen }));
++			linux_flags, &address, &address_len }));
+ #else
+-	ret = LINUX_SYSCALL(__NR_recvfrom, fd, buf, len, flags, from, socklen);
++	ret = LINUX_SYSCALL(__NR_recvfrom, fd, buf, len, linux_flags, &address, &address_len);
+ #endif
+ 
+ 	if (ret < 0)
+ 		ret = errno_linux_to_bsd(ret);
+-	else if (from != NULL)
+-	{
+-		fixed = (struct sockaddr_fixup*) from;
+-		if ((*socklen = sockaddr_fixup_from_linux(fixed, from, *socklen)) < 0)
+-			ret = *socklen;
+-	}
++	else
++		sockaddr_to_guest(&address, address_len, from, socklen);
+ 
+ 	return ret;
+ }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/recvmsg.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/recvmsg.c
+index 927ccbb..2c13c92 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/recvmsg.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/recvmsg.c
+@@ -28,9 +28,10 @@ long sys_recvmsg_nocancel(int socket, struct bsd_msghdr* msg, int flags)
+ 	int ret, linux_flags;
+ 	struct linux_msghdr lmsg;
+ 	struct linux_cmsghdr* lchdr = NULL;
++	struct linux_sockaddr_buffer address = {};
+ 
+-	lmsg.msg_name = msg->msg_name;
+-	lmsg.msg_namelen = msg->msg_namelen;
++	lmsg.msg_name = &address;
++	lmsg.msg_namelen = 128;
+ 	lmsg.msg_iov = msg->msg_iov;
+ 	lmsg.msg_iovlen = msg->msg_iovlen;
+ 
+@@ -110,10 +111,9 @@ long sys_recvmsg_nocancel(int socket, struct bsd_msghdr* msg, int flags)
+ 			}
+ 		}
+ 
+-		struct sockaddr_fixup* saddr = (struct sockaddr_fixup*) lmsg.msg_name;
+-		if (saddr != NULL && lmsg.msg_namelen > 0)
+-			saddr->bsd_family = sfamily_linux_to_bsd(saddr->linux_family);
+-		msg->msg_namelen = lmsg.msg_namelen;
++		int namelen = msg->msg_namelen;
++		sockaddr_to_guest(&address, lmsg.msg_namelen, msg->msg_name, &namelen);
++		msg->msg_namelen = msg->msg_name ? namelen : 0;
+ 	}
+ 
+ 	if (lchdr != NULL)
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/sendmsg.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/sendmsg.c
+index 9f5101a..5e6b3ca 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/sendmsg.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/sendmsg.c
+@@ -1,6 +1,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/network/sendmsg.h>
+ 
+ #include <stddef.h>
++#include <sys/errno.h>
+ 
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/conversion/errno.h>
+@@ -26,19 +27,21 @@ long sys_sendmsg_nocancel(int socket, const struct bsd_msghdr* msg, int flags)
+ 	struct linux_cmsghdr* lchdr = NULL;
+ 	struct bsd_sockaddr* xname;
+ 
++	lmsg.msg_name = NULL;
++	lmsg.msg_namelen = 0;
+ 	if (msg->msg_name != NULL && msg->msg_namelen > 0)
+ 	{
+-		struct sockaddr_fixup* saddr = __builtin_alloca(msg->msg_namelen);
+-		memcpy(saddr, msg->msg_name, msg->msg_namelen);
+-		saddr->linux_family = sfamily_bsd_to_linux(saddr->bsd_family);
++		if (msg->msg_namelen > 512)
++			return -EINVAL;
++
++		struct sockaddr_fixup* saddr = __builtin_alloca(sockaddr_fixup_size_from_bsd(msg->msg_name, msg->msg_namelen));
++		ret = sockaddr_fixup_from_bsd(saddr, msg->msg_name, msg->msg_namelen);
++		if (ret < 0)
++			return ret;
+ 		lmsg.msg_name = saddr;
+-	}
+-	else if (msg->msg_namelen == 0)
+-	{
+-		lmsg.msg_name = NULL;
++		lmsg.msg_namelen = ret;
+ 	}
+ 
+-	lmsg.msg_namelen = msg->msg_namelen;
+ 	lmsg.msg_iov = msg->msg_iov;
+ 	lmsg.msg_iovlen = msg->msg_iovlen;
+ 
 diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/execve.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/execve.c
 index e1c4cc4..73cbe8e 100644
 --- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/execve.c
