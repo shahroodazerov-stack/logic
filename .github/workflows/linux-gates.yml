@@ -1,0 +1,54 @@
+name: Linux roadmap gates
+
+# Builds everything, installs it and runs tools/compat/logic-pro/linux_gates.py.
+# Needs no Mac, no Logic Pro and no secrets.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - src/**
+      - patches/**
+      - tests/compat/logic-pro/guest-gates/**
+      - tools/compat/logic-pro/linux_gates.py
+      - docs/compat/logic-pro/linux-gates.json
+      - .github/workflows/linux-gates.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      - name: Make room and install the build dependencies
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get update
+          sudo bash ci/logic-pro/install-gate-dependencies.sh
+      - name: Build and install
+        run: |
+          set -euo pipefail
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/darling \
+            -DCMAKE_C_COMPILER=clang-14 -DCMAKE_CXX_COMPILER=clang++-14 \
+            -DCOMPONENTS=cli,gui,gui_frameworks,gui_stubs -DDARLING_GUEST_TESTS=ON
+          ninja -C build
+          sudo ninja -C build install > install.log
+      - name: Run the gates
+        run: sudo python3 tools/compat/logic-pro/linux_gates.py --build-dir build --out gates.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: linux-gates-${{ github.sha }}
+          path: gates.json
+          if-no-files-found: error
