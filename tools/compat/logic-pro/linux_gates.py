@@ -29,6 +29,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "docs/compat/logic-pro/linux-gates.json"
 SOURCES = ROOT / "tests/compat/logic-pro/guest-gates/src"
+HOST_TESTS = ROOT / "tests/compat/logic-pro/guest-gates/host"  # name.py BUILD_DIR, same output protocol
 RESULT = re.compile(r"^RESULT (PASS|FAIL) assertions=(\d+) failures=(\d+)$", re.M)
 CASE = re.compile(r"^(PASS|FAIL) (\w+) \((\d+) assertions\)$", re.M)
 
@@ -146,7 +147,7 @@ def main() -> int:
     parser.add_argument("--only", help="comma-separated test names")
     args = parser.parse_args()
     manifest = json.loads(MANIFEST.read_text())
-    known = sorted(p.stem for p in SOURCES.iterdir() if "LINK:" in p.read_text().split("\n", 1)[0])
+    known = sorted(p.stem for p in SOURCES.glob("*.*") if "LINK:" in p.read_text(errors="replace").split("\n", 1)[0]) + sorted(p.stem for p in HOST_TESTS.glob("*.py"))
     names = args.only.split(",") if args.only else known
     unknown = set(names) - set(known)
     if unknown:
@@ -161,7 +162,14 @@ def main() -> int:
         for name in names:
             spec = manifest["tests"].get(name, {})
             program = args.build_dir.resolve() / "guest-tests" / name
-            if not program.is_file():
+            host = HOST_TESTS / f"{name}.py"
+            if host.is_file():
+                run = subprocess.run([sys.executable, str(host), str(args.build_dir.resolve()), *spec.get("args", [])], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, errors="replace", timeout=spec.get("timeout", 120))
+                tests[name] = parse(run.stdout, run.returncode)
+                if tests[name]["status"] != "PASS":
+                    print(run.stdout[-4000:])
+            elif not program.is_file():
                 tests[name] = {"status": "FAIL", "returncode": None, "cases": {}, "assertions": 0, "error": "not built"}
             else:
                 output, code = darling.run(program, spec.get("args", []), spec.get("timeout", 120), pulse.react)
