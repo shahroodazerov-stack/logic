@@ -28,6 +28,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "docs/compat/logic-pro/linux-gates.json"
+SOURCES = ROOT / "tests/compat/logic-pro/guest-gates/src"
 RESULT = re.compile(r"^RESULT (PASS|FAIL) assertions=(\d+) failures=(\d+)$", re.M)
 CASE = re.compile(r"^(PASS|FAIL) (\w+) \((\d+) assertions\)$", re.M)
 
@@ -145,8 +146,9 @@ def main() -> int:
     parser.add_argument("--only", help="comma-separated test names")
     args = parser.parse_args()
     manifest = json.loads(MANIFEST.read_text())
-    names = args.only.split(",") if args.only else list(manifest["tests"])
-    unknown = set(names) - set(manifest["tests"])
+    known = sorted(p.stem for p in SOURCES.iterdir() if "LINK:" in p.read_text().split("\n", 1)[0])
+    names = args.only.split(",") if args.only else known
+    unknown = set(names) - set(known)
     if unknown:
         parser.error(f"unknown tests: {', '.join(sorted(unknown))}")
 
@@ -157,7 +159,7 @@ def main() -> int:
         pulse = Pulse(work)
         darling = Darling(args.darling, work / "prefix", {"PULSE_SERVER": pulse.env["PULSE_SERVER"]})
         for name in names:
-            spec = manifest["tests"][name]
+            spec = manifest["tests"].get(name, {})
             program = args.build_dir.resolve() / "guest-tests" / name
             if not program.is_file():
                 tests[name] = {"status": "FAIL", "returncode": None, "cases": {}, "assertions": 0, "error": "not built"}

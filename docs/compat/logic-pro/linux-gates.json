@@ -1,6 +1,7 @@
 {
  "tests": {
-  "vdsp": {}, "vforce": {}, "linalg": {}, "timeline": {}, "hal": {"args": ["hotplug"], "timeout": 300}
+  "hal": {"args": ["hotplug"], "timeout": 300}
  },
- "phases": {}
+ "phases": {
+ }
 }

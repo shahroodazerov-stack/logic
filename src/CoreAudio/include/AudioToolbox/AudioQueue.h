@@ -1,9 +1,10 @@
-#ifndef AUDIOBUFFER_H
-#define	AUDIOBUFFER_H
+#ifndef AT_AUDIO_QUEUE_H
+#define	AT_AUDIO_QUEUE_H
 #include <CoreAudio/CoreAudioTypes.h>
 #include <CoreServices/MacTypes.h>
 #include <CoreFoundation/CFString.h>
 #include <CoreFoundation/CFRunLoop.h>
+#include <dispatch/dispatch.h>
 
 #ifdef	__cplusplus
 extern "C" {
@@ -13,27 +14,85 @@ typedef UInt32 AudioQueuePropertyID;
 typedef UInt32 AudioQueueParameterID;
 typedef Float32 AudioQueueParameterValue;
 
-struct AudioQueueParameterEvent
+enum {
+	kAudioQueueErr_InvalidBuffer = -66687,
+	kAudioQueueErr_BufferEmpty = -66686,
+	kAudioQueueErr_DisposalPending = -66685,
+	kAudioQueueErr_InvalidProperty = -66684,
+	kAudioQueueErr_InvalidPropertySize = -66683,
+	kAudioQueueErr_InvalidParameter = -66682,
+	kAudioQueueErr_CannotStart = -66681,
+	kAudioQueueErr_InvalidDevice = -66680,
+	kAudioQueueErr_BufferInQueue = -66679,
+	kAudioQueueErr_InvalidRunState = -66678,
+	kAudioQueueErr_InvalidQueueType = -66677,
+	kAudioQueueErr_Permissions = -66676,
+	kAudioQueueErr_InvalidPropertyValue = -66675,
+	kAudioQueueErr_PrimeTimedOut = -66674,
+	kAudioQueueErr_CodecNotFound = -66673,
+	kAudioQueueErr_InvalidCodecAccess = -66672,
+	kAudioQueueErr_QueueInvalidated = -66671,
+	kAudioQueueErr_TooManyTaps = -66670,
+	kAudioQueueErr_InvalidTapContext = -66669,
+	kAudioQueueErr_RecordUnderrun = -66668,
+	kAudioQueueErr_InvalidTapType = -66667,
+	kAudioQueueErr_BufferEnqueuedTwice = -66666,
+	kAudioQueueErr_EnqueueDuringReset = -66632,
+	kAudioQueueErr_InvalidOfflineMode = -66626
+};
+
+enum {
+	kAudioQueueProperty_IsRunning = 'aqrn',
+	kAudioQueueDeviceProperty_SampleRate = 'aqsr',
+	kAudioQueueDeviceProperty_NumberChannels = 'aqdc',
+	kAudioQueueProperty_CurrentDevice = 'aqcd',
+	kAudioQueueProperty_MagicCookie = 'aqmc',
+	kAudioQueueProperty_MaximumOutputPacketSize = 'xops',
+	kAudioQueueProperty_StreamDescription = 'aqft',
+	kAudioQueueProperty_ChannelLayout = 'aqcl',
+	kAudioQueueProperty_EnableLevelMetering = 'aqme',
+	kAudioQueueProperty_CurrentLevelMeter = 'aqmv',
+	kAudioQueueProperty_CurrentLevelMeterDB = 'aqmd',
+	kAudioQueueProperty_DecodeBufferSizeFrames = 'dcbf',
+	kAudioQueueProperty_ConverterError = 'qcve',
+	kAudioQueueProperty_EnableTimePitch = 'q_tp',
+	kAudioQueueProperty_TimePitchAlgorithm = 'qtpa',
+	kAudioQueueProperty_TimePitchBypass = 'qtpb'
+};
+
+enum {
+	kAudioQueueParam_Volume = 1,
+	kAudioQueueParam_PlayRate = 2,
+	kAudioQueueParam_Pitch = 3,
+	kAudioQueueParam_VolumeRampTime = 4,
+	kAudioQueueParam_Pan = 13
+};
+
+typedef struct AudioQueueLevelMeterState
+{
+	Float32 mAveragePower;
+	Float32 mPeakPower;
+} AudioQueueLevelMeterState;
+
+typedef struct AudioQueueParameterEvent
 {
 	AudioQueueParameterID mID;
 	AudioQueueParameterValue mValue;
-};
+} AudioQueueParameterEvent;
 
-class AudioQueue;
-typedef AudioQueue* AudioQueueRef;
+typedef struct OpaqueAudioQueue* AudioQueueRef;
 
-struct AudioQueueBuffer
+typedef struct AudioQueueBuffer
 {
 	const UInt32 mAudioDataBytesCapacity;
-	void* mAudioData;
+	void* const mAudioData;
 	UInt32 mAudioDataByteSize;
 	void* mUserData;
 	
-	UInt32 mPacketDescriptionCapacity;
-	AudioStreamPacketDescription* mPacketDescriptions;
+	const UInt32 mPacketDescriptionCapacity;
+	AudioStreamPacketDescription* const mPacketDescriptions;
 	UInt32 mPacketDescriptionCount;
-};
-typedef AudioQueueBuffer* AudioQueueBufferRef;
+} AudioQueueBuffer, *AudioQueueBufferRef;
 	
 OSStatus AudioQueueStart(AudioQueueRef inAQ, const AudioTimeStamp *inStartTime);
 OSStatus AudioQueuePrime(AudioQueueRef inAQ, UInt32 inNumberOfFramesToPrepare, UInt32 *outNumberOfFramesPrepared);
@@ -50,6 +109,10 @@ OSStatus AudioQueueNewOutput(const AudioStreamBasicDescription *inFormat,
 		CFStringRef inCallbackRunLoopMode, UInt32 inFlags,
 		AudioQueueRef *outAQ);
 
+typedef void (^AudioQueueOutputCallbackBlock)(AudioQueueRef inAQ, AudioQueueBufferRef inBuffer);
+OSStatus AudioQueueNewOutputWithDispatchQueue(AudioQueueRef *outAQ, const AudioStreamBasicDescription *inFormat, UInt32 inFlags,
+		dispatch_queue_t inCallbackDispatchQueue, AudioQueueOutputCallbackBlock inCallbackBlock);
+
 typedef void (*AudioQueueInputCallback)(void* inUserData, AudioQueueRef inAQ,
 		AudioQueueBufferRef inBuffer, const AudioTimeStamp* inStartTime,
 		UInt32 inNumberPacketDescriptions,
@@ -59,6 +122,11 @@ OSStatus AudioQueueNewInput(const AudioStreamBasicDescription *inFormat,
 		void *inUserData, CFRunLoopRef inCallbackRunLoop,
 		CFStringRef inCallbackRunLoopMode, UInt32 inFlags,
 		AudioQueueRef *outAQ);
+
+typedef void (^AudioQueueInputCallbackBlock)(AudioQueueRef inAQ, AudioQueueBufferRef inBuffer, const AudioTimeStamp *inStartTime,
+		UInt32 inNumberPacketDescriptions, const AudioStreamPacketDescription *inPacketDescs);
+OSStatus AudioQueueNewInputWithDispatchQueue(AudioQueueRef *outAQ, const AudioStreamBasicDescription *inFormat, UInt32 inFlags,
+		dispatch_queue_t inCallbackDispatchQueue, AudioQueueInputCallbackBlock inCallbackBlock);
 
 OSStatus AudioQueueDispose(AudioQueueRef inAQ, Boolean inImmediate);
 
@@ -90,8 +158,7 @@ OSStatus AudioQueueEnqueueBufferWithParameters(AudioQueueRef inAQ,
 		UInt32 inNumParamValues, const AudioQueueParameterEvent *inParamValues,
 		const AudioTimeStamp *inStartTime, AudioTimeStamp *outActualStartTime); 
 
-class AudioQueueTimeline;
-typedef AudioQueueTimeline* AudioQueueTimelineRef;
+typedef struct OpaqueAudioQueueTimeline* AudioQueueTimelineRef;
 
 OSStatus AudioQueueCreateTimeline(AudioQueueRef inAQ, AudioQueueTimelineRef *outTimeline);
 OSStatus AudioQueueDisposeTimeline(AudioQueueRef inAQ, AudioQueueTimelineRef inTimeline);
@@ -104,5 +171,5 @@ OSStatus AudioQueueGetCurrentTime(AudioQueueRef inAQ, AudioQueueTimelineRef inTi
 }
 #endif
 
-#endif	/* AUDIOBUFFER_H */
+#endif	/* AT_AUDIO_QUEUE_H */
 

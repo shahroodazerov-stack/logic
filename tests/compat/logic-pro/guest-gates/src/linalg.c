@@ -1,3 +1,4 @@
+/* LINK: Accelerate */
 /* BLAS is compared with triple loops; LAPACK results are checked by
  * substituting them back into the problem they claim to solve. */
 #include "check.h"

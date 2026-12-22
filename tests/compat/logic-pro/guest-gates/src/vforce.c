@@ -1,3 +1,4 @@
+/* LINK: Accelerate */
 #include "check.h"
 #include <stdlib.h>
 #include <Accelerate/Accelerate.h>

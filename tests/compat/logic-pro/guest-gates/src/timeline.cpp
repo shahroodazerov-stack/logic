@@ -1,3 +1,4 @@
+/* LINK: cxx */
 /* The device clock model against a synthetic device: exact progression, jitter
  * rejection, drift tracking and visible discontinuities. */
 #include "check.h"

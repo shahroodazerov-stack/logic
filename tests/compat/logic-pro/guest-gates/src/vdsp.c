@@ -1,3 +1,4 @@
+/* LINK: Accelerate */
 #include <complex.h>
 static const double complex I_ = I;
 #undef I

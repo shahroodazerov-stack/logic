@@ -1,3 +1,4 @@
+/* LINK: CoreAudio CoreFoundation */
 /* CoreAudio's hardware layer against a PulseAudio server that has a null sink
  * "loop" whose monitor feeds the source "loopin" (see linux_gates.py). What
  * is played must come back, on the same channel at the same sample time. */

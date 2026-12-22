@@ -11,17 +11,16 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17")
 set(audiotoolbox_sources
 	AUComponent.cpp
 	AudioConverter.cpp
-	AudioConverterImpl.cpp
+	Codec.cpp
+	PCM.cpp
 	AudioFile.cpp
-	AudioQueueBase.cpp
-	AudioQueue.cpp
+#	AudioQueue.cpp
 	AudioServices.cpp
-	AudioQueueOutput.cpp
 	AUGraph.cpp
 	AudioComponent.mm
 	AudioComponentManager.mm
 	AudioFileComponent.cpp
-	AudioFileFormatManager.cpp
+	AudioFileFormats.cpp
 	ExtendedAudioFile.cpp
 	AudioFormat.cpp
 	MusicDevice.cpp
