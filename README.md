@@ -1,5 +1,7 @@
 # LINUX-LOGIC-PRO: Logic Pro on x86_64 Linux
 
+> **Current plan (2026-12-22):** development follows the [Linux-only delivery gates](#linux-only-delivery-gates); Mac- and Logic-dependent criteria are optional external validation. The notes below record the state of that external track.
+
 > **Status note (2026-11-07):** P004 is **PASSED under mission acceptance** on official run 42363715093 at tested source `b6bb10dc` / publication `2613f77`. P005 is **BLOCKED, not passed**: on official run **42376901594** (push to `main` at `f5d63baf7`, gate job `128416242963`, artifact `13575742701`) seven criteria PASS and only `reference-intel-launch` is BLOCKED, with 0 failures; the gate exits 3. The required owner-controlled Intel Mac cold launch and project-open has not been performed. P004's acceptance is bound to its own publication: `compat.yml` validates the named accepted publication `2613f77` at every later head and reports `ACCEPTED_AT_PUBLICATION` instead of failing merely because `HEAD` moved. Its resolve job re-proves the accepted `b6bb10dc`→`2613f77` equivalence; its gate job requires `2613f77` to be an ancestor of the head, re-hashes the acceptance record against the anchor in the workflow, and requires the accepted P004 evidence and frozen contract to be byte-identical at the head. Self-test mutant commits (accepted-evidence byte, acceptance record, frozen contract) must each be rejected or the job fails. This is not a re-acceptance of P004 at the head; P005's `p004-preserved` criterion continues to pin the accepted bytes. P005 hashes are also now pinned from committed LF blobs: `.gitattributes` forces `eol=lf` and `tools/compat/logic-pro/p005_pin.py --check` runs in the P005 workflow, closing the CRLF-working-tree defect that failed the previous gate run. Statements below that describe P004 as "NOT PASSED" or P005 as "not started" are historical records from the date of that entry; the dashboard, phase index and phase entries carry the current status. The predecessor reviews are automated `github-actions[bot]` records, not a human independent sign-off.
 
 > **Dated P006 scope exception (2026-11-07):** the project owner directed phase 6 to begin while P005 remains **BLOCKED** on the reference-Intel-Mac launch. This is an owner-authorized start, not a reordering of the phase plan and not a P005 pass. P006's static corpus and coverage criteria can be evaluated now; its three-repeat baseline and independent-reproduction criteria remain BLOCKED until the same missing hardware exists. No criterion, floor, fault, reviewer rule or P005 byte-pin is relaxed, and P005's Intel-Mac blocker is still genuine.
@@ -114,6 +116,8 @@ At 48 kHz, 64, 128, and 256 frames correspond to approximately **1.333, 2.667, a
 
 ### Strict phase order
 
+> Superseded for Linux gates by the [2026-12-22 scope change](#linux-only-delivery-gates). It still governs the external-validation status in the phase index.
+
 1. Read the dashboard, phase index, most recent handover, and full current-phase entry. Confirm the repository head and all relevant submodule heads before editing.
 2. The only implementation phase that may be active is the earliest phase without a valid `PASSED` result. Work through **P001 → P002 → … → P096**. Do not start or merge a separately scheduled later phase, or claim its completion, until **every condition in the previous phase and the global gate contract is met and independently verified**.
 3. Several agents may work in parallel **inside the current phase**, with explicit ownership of files/tests. Research may document future risks, but it must not be used to claim later-phase progress or bypass a blocked predecessor. The roadmap's initial authoring is documentation, not implementation of its phases.
@@ -220,6 +224,27 @@ Use these real repository areas before inventing parallel implementations. Some 
 | Store/service/model dependencies | `src/frameworks/StoreKit/`, relevant Security submodules, `src/private-frameworks/Espresso/`, and other reached frameworks found by the target inventory |
 | Existing tests and packages | `tests/`, `ci/`, `debian/`, `rpm/` |
 | New ARM-on-x86 execution integration | **Proposed:** `src/translation/`; backend choice and exact ownership are decided in P070 before implementation |
+
+## Linux-only delivery gates
+
+**Dated scope change, 2026-12-22, approved by the project owner.** Work no longer waits for a Mac, a Logic Pro installer, or any other Apple binary. Rationale: P005 stopped at a step that needs an owner-controlled Intel Mac, and the strict phase order then blocked 91 phases of ordinary software work. Scope impact:
+
+- Every phase now has a **Linux gate**: what can be implemented and verified on one x86_64 Linux machine, against documented API contracts, public standards and programs built from source in this repository. Phases may be worked on in any order.
+- The original criteria in the phase entries below are unchanged. Those that need a reference Mac, Logic Pro, commercial plug-ins or physical studio hardware are **external validation**: optional, non-blocking, and still not performed. The *Status* column of the [phase index](#phase-index) keeps tracking them, so P005 stays BLOCKED there.
+- **A Linux gate PASS does not mean Logic Pro runs.** Nobody has launched Logic Pro on this fork. It means the listed programs pass inside Darling and no known Linux-side work for the phase remains.
+
+Statuses are computed, never typed in: [`linux_gates.py`](tools/compat/logic-pro/linux_gates.py) runs every program in [`guest-gates`](tests/compat/logic-pro/guest-gates), reads the phase requirements from [`linux-gates.json`](docs/compat/logic-pro/linux-gates.json), and rewrites the table below. A phase with an entry under *Still missing* cannot be PASS.
+
+```bash
+cmake -B build -G Ninja -DCOMPONENTS=cli,gui,gui_frameworks,gui_stubs -DDARLING_GUEST_TESTS=ON
+ninja -C build && ninja -C build install
+python3 tools/compat/logic-pro/linux_gates.py --build-dir build --readme
+```
+
+Logic Pro links frameworks from the `gui_frameworks` and `gui_stubs` components, so build with all four. If you own a copy, [`closure.py`](tools/compat/logic-pro/closure.py) lists every library and symbol it needs that this tree lacks or only stubs, without running it.
+
+<!-- linux-gates:begin -->
+<!-- linux-gates:end -->
 
 ## Phase index
 

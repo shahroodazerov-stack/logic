@@ -1,3 +1,10 @@
+# Local changes to submodules (see the script); a no-op once applied.
+execute_process(COMMAND ${CMAKE_SOURCE_DIR}/tools/submodule-patches.sh apply RESULT_VARIABLE patched)
+if (patched)
+	message(FATAL_ERROR "Could not apply patches/submodules")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/patches/submodules)
+
 project(darling-src)
 
 unset(CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES)
@@ -496,6 +503,7 @@ endif()
 
 #add_subdirectory(external/WebCore)
 
+option(DARLING_GUEST_TESTS "Build the Linux roadmap gate guest tests" OFF)
 if (DARLING_GUEST_TESTS)
 	add_subdirectory(${CMAKE_SOURCE_DIR}/tests/compat/logic-pro/guest-gates ${CMAKE_BINARY_DIR}/guest-tests-build)
 endif ()

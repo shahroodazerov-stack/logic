@@ -67,13 +67,6 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "The version of macOS we're si
 
 project(darling)
 
-# Local changes to submodules (see the script); a no-op once applied.
-execute_process(COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/submodule-patches.sh apply RESULT_VARIABLE patched)
-if (patched)
-	message(FATAL_ERROR "Could not apply patches/submodules")
-endif()
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/patches/submodules)
-
 enable_language(ASM)
 
 # CMake's default ASM rule appends to an existing archive (unlike C/C++), which fails once ranlib has made it fat.
@@ -161,7 +154,6 @@ option(TARGET_x86_64 "Enable x86_64 slices" ON)
 option(DEBIAN_PACKAGING "Packaging for Debian" OFF)
 option(ENABLE_TESTS "Install in-prefix unit tests" OFF)
 option(DARLING_P003_PROBES "Build installed-runtime P003 qualification probes" OFF)
-option(DARLING_GUEST_TESTS "Build the Linux roadmap gate guest tests" OFF)
 option(REGENERATE_SDK "Regenerate Header Files For Open Source SDK" OFF)
 
 if (DEBIAN_PACKAGING)

@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "docs/compat/logic-pro/linux-gates.json"
 SOURCES = ROOT / "tests/compat/logic-pro/guest-gates/src"
 HOST_TESTS = ROOT / "tests/compat/logic-pro/guest-gates/host"  # name.py BUILD_DIR, same output protocol
+README = ROOT / "README.md"
+BEGIN, END = "<!-- linux-gates:begin -->", "<!-- linux-gates:end -->"
 RESULT = re.compile(r"^RESULT (PASS|FAIL) assertions=(\d+) failures=(\d+)$", re.M)
 CASE = re.compile(r"^(PASS|FAIL) (\w+) \((\d+) assertions\)$", re.M)
 
@@ -56,6 +58,24 @@ def phase_status(phase: dict, tests: dict) -> str:
     if wanted and all(met) and not phase.get("missing"):
         return "PASS"
     return "PARTIAL" if any(met) else "FAIL" if wanted else "NOT STARTED"
+
+
+def write_readme(results: dict, manifest: dict) -> None:
+    """Regenerate the README's Linux gate table from a complete run."""
+    text = README.read_text()
+    titles = re.findall(r"^\| \[(P\d{3})\]\(#p\d{3}\) \| ([^|]+) \|", text, re.M)
+    rows = ["| Phase | Linux gate | Verified by | Still missing on Linux |", "| --- | --- | --- | --- |"]
+    counts: dict = {}
+    for name, title in titles:
+        phase = manifest["phases"].get(name, {})
+        status = results["phases"].get(name, "NOT STARTED")
+        counts[status] = counts.get(status, 0) + 1
+        clean = lambda items: "; ".join(items).replace("|", "/") or "—"
+        rows.append(f"| [{name}](#{name.lower()}) {title.strip()} | **{status}** | {clean(phase.get('requires', []))} | {clean(phase.get('missing', []))} |")
+    summary = ", ".join(f"{count} {status}" for status, count in sorted(counts.items()))
+    passed = sum(t["status"] == "PASS" for t in results["tests"].values())
+    block = f"{BEGIN}\n{summary}. {passed} of {len(results['tests'])} test programs pass at `{results['source'][:12]}`.\n\n" + "\n".join(rows) + f"\n{END}"
+    README.write_text(re.sub(re.escape(BEGIN) + ".*?" + re.escape(END), lambda _: block, text, count=1, flags=re.S))
 
 
 class Pulse:
@@ -145,7 +165,10 @@ def main() -> int:
     parser.add_argument("--darling", default="/opt/darling/bin/darling")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--only", help="comma-separated test names")
+    parser.add_argument("--readme", action="store_true", help="also rewrite the README's Linux gate table")
     args = parser.parse_args()
+    if args.readme and args.only:
+        parser.error("--readme needs a complete run")
     manifest = json.loads(MANIFEST.read_text())
     known = sorted(p.stem for p in SOURCES.glob("*.*") if "LINK:" in p.read_text(errors="replace").split("\n", 1)[0]) + sorted(p.stem for p in HOST_TESTS.glob("*.py"))
     names = args.only.split(",") if args.only else known
@@ -188,10 +211,14 @@ def main() -> int:
     if not args.only:
         for name, status in phases.items():
             print(f"{name} {status}")
-    if args.out:
+    if args.out or args.readme:
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         dirty = bool(subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "-uno"], capture_output=True, text=True).stdout)
-        args.out.write_text(json.dumps({"source": head, "modified": dirty, "tests": tests, "phases": phases}, indent=1) + "\n")
+        results = {"source": head, "modified": dirty, "tests": tests, "phases": phases}
+        if args.out:
+            args.out.write_text(json.dumps(results, indent=1) + "\n")
+        if args.readme:
+            write_readme(results, manifest)
     return 0 if all(t["status"] == "PASS" for t in tests.values()) else 1
 
 
