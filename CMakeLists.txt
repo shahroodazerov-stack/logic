@@ -154,6 +154,7 @@ option(TARGET_x86_64 "Enable x86_64 slices" ON)
 option(DEBIAN_PACKAGING "Packaging for Debian" OFF)
 option(ENABLE_TESTS "Install in-prefix unit tests" OFF)
 option(DARLING_P003_PROBES "Build installed-runtime P003 qualification probes" OFF)
+option(DARLING_GUEST_TESTS "Build the Linux roadmap gate guest tests" OFF)
 option(REGENERATE_SDK "Regenerate Header Files For Open Source SDK" OFF)
 
 if (DEBIAN_PACKAGING)

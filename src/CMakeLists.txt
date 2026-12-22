@@ -496,6 +496,10 @@ endif()
 
 #add_subdirectory(external/WebCore)
 
+if (DARLING_GUEST_TESTS)
+	add_subdirectory(${CMAKE_SOURCE_DIR}/tests/compat/logic-pro/linux ${CMAKE_BINARY_DIR}/guest-tests-build)
+endif ()
+
 if (DARLING_P003_PROBES)
 	add_subdirectory("${CMAKE_SOURCE_DIR}/tests/compat/logic-pro/build"
 		"${CMAKE_BINARY_DIR}/p003-probe-build")

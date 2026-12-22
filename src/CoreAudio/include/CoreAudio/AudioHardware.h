@@ -125,6 +125,7 @@ enum {
 enum {
     kAudioDevicePropertyVolumeScalar = 'volm',
     kAudioDevicePropertyVolumeDecibels = 'vold',
+    kAudioDevicePropertyVolumeRangeDecibels               = 'vdb#',
     kAudioDevicePropertyVolumeDecibelsToScalar = 'db2v',
     kAudioDevicePropertyVolumeScalarToDecibels = 'v2db',
     kAudioDevicePropertyMute = 'mute',
@@ -215,12 +216,39 @@ OSStatus AudioDeviceStartAtTime(AudioObjectID inDevice, AudioDeviceIOProcID inPr
 
 OSStatus AudioDeviceStop(AudioObjectID inDevice, AudioDeviceIOProcID inProcID);
 
-struct AudioHardwareIOProcStreamUsage
+/* inFlags for AudioDeviceStartAtTime and AudioDeviceGetNearestStartTime. */
+enum
+{
+	kAudioDeviceStartTimeIsInputFlag                  = (1 << 0),
+	kAudioDeviceStartTimeDontConsultDeviceFlag        = (1 << 1),
+	kAudioDeviceStartTimeDontConsultHALFlag           = (1 << 2),
+};
+
+typedef AudioObjectID AudioStreamID;
+enum { kAudioStreamUnknown = kAudioObjectUnknown };
+
+/* Aggregate device composition; keys are C strings, as in the Apple header. */
+#define kAudioAggregateDeviceUIDKey             "uid"
+#define kAudioAggregateDeviceNameKey            "name"
+#define kAudioAggregateDeviceSubDeviceListKey   "subdevices"
+#define kAudioAggregateDeviceMasterSubDeviceKey "master"
+#define kAudioAggregateDeviceIsPrivateKey       "private"
+#define kAudioSubDeviceUIDKey                   "uid"
+
+enum
+{
+	kAudioAggregateDevicePropertyFullSubDeviceList   = 'grup',
+	kAudioAggregateDevicePropertyActiveSubDeviceList = 'agrp',
+	kAudioAggregateDevicePropertyComposition         = 'acom',
+	kAudioAggregateDevicePropertyMasterSubDevice     = 'amst',
+};
+
+typedef struct AudioHardwareIOProcStreamUsage
 {
 	void* mIOProc;
 	UInt32 mNumberStreams;
 	UInt32 mStreamIsOn[1];
-};
+} AudioHardwareIOProcStreamUsage;
 
 OSStatus AudioDeviceGetProperty(AudioDeviceID inDevice, UInt32 inChannel, Boolean isInput, AudioDevicePropertyID inPropertyID, UInt32* ioPropertyDataSize, void* outPropertyData);
 OSStatus AudioDeviceGetPropertyInfo(AudioDeviceID inDevice, UInt32 inChannel, Boolean isInput, AudioDevicePropertyID inPropertyID, UInt32* outSize, Boolean* outWritable);
@@ -235,6 +263,8 @@ OSStatus AudioDeviceGetNearestStartTime(AudioObjectID inDevice,
 		AudioTimeStamp* ioRequestedStartTime, UInt32 inFlags);
 
 OSStatus AudioHardwareGetProperty(AudioHardwarePropertyID inPropId, UInt32* ioPropertyDataSize, void* outPropertyData);
+OSStatus AudioHardwareGetPropertyInfo(AudioHardwarePropertyID inPropertyID, UInt32* outSize, Boolean* outWritable);
+OSStatus AudioHardwareSetProperty(AudioHardwarePropertyID inPropertyID, UInt32 inPropertyDataSize, const void* inPropertyData);
 
 #ifdef __cplusplus
 }

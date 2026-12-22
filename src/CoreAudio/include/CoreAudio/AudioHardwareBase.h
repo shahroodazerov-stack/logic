@@ -13,12 +13,18 @@ typedef UInt32 AudioObjectPropertySelector;
 typedef UInt32 AudioObjectPropertyScope;
 typedef UInt32 AudioObjectPropertyElement;
 
-struct AudioObjectPropertyAddress
+typedef struct AudioObjectPropertyAddress
 {
 	AudioObjectPropertySelector mSelector;
 	AudioObjectPropertyScope mScope;
 	AudioObjectPropertyElement mElement;
-};
+} AudioObjectPropertyAddress;
+
+typedef struct AudioStreamRangedDescription
+{
+	AudioStreamBasicDescription mFormat;
+	AudioValueRange mSampleRateRange;
+} AudioStreamRangedDescription;
 
 enum
 {
@@ -43,6 +49,7 @@ enum
 	kAudioObjectPropertyScopeOutput         = 'outp',
 	kAudioObjectPropertyScopePlayThrough    = 'ptru',
 	kAudioObjectPropertyElementMaster       = 0,
+	kAudioObjectPropertyElementMain         = 0,
 };
 
 enum
@@ -86,8 +93,51 @@ enum
     kAudioDevicePropertyPreferredChannelLayout          = 'srnd',
 };
 
+#define kAudioObjectPropertySelectorWildcard ((AudioObjectPropertySelector) '****')
+#define kAudioObjectPropertyScopeWildcard    ((AudioObjectPropertyScope) '****')
+#define kAudioObjectPropertyElementWildcard  ((AudioObjectPropertyElement) 0xFFFFFFFF)
 
-// TODO: A lot more is missing
+enum
+{
+	kAudioObjectClassID          = 'aobj',
+	kAudioObjectClassIDWildcard  = '****',
+	kAudioSystemObjectClassID    = 'asys',
+	kAudioDeviceClassID          = 'adev',
+	kAudioAggregateDeviceClassID = 'aagg',
+	kAudioStreamClassID          = 'astr',
+};
+
+enum
+{
+	kAudioDeviceTransportTypeUnknown   = 0,
+	kAudioDeviceTransportTypeBuiltIn   = 'bltn',
+	kAudioDeviceTransportTypeAggregate = 'grup',
+	kAudioDeviceTransportTypeVirtual   = 'virt',
+	kAudioDeviceTransportTypePCI       = 'pci ',
+	kAudioDeviceTransportTypeUSB       = 'usb ',
+	kAudioDeviceTransportTypeBluetooth = 'blue',
+};
+
+enum
+{
+	kAudioStreamPropertyIsActive                 = 'sact',
+	kAudioStreamPropertyDirection                = 'sdir',
+	kAudioStreamPropertyTerminalType             = 'term',
+	kAudioStreamPropertyStartingChannel          = 'schn',
+	kAudioStreamPropertyLatency                  = kAudioDevicePropertyLatency,
+	kAudioStreamPropertyVirtualFormat            = 'sfmt',
+	kAudioStreamPropertyAvailableVirtualFormats  = 'sfma',
+	kAudioStreamPropertyPhysicalFormat           = 'pft ',
+	kAudioStreamPropertyAvailablePhysicalFormats = 'pfta',
+};
+
+enum
+{
+	kAudioStreamTerminalTypeUnknown    = 0,
+	kAudioStreamTerminalTypeLine       = 'line',
+	kAudioStreamTerminalTypeSpeaker    = 'spkr',
+	kAudioStreamTerminalTypeMicrophone = 'micr',
+};
 
 #ifdef __cplusplus
 }

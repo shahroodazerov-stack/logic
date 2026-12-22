@@ -6,16 +6,12 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17")
 
 set(coreaudio_sources
 	AudioHardware.cpp
-    AudioHardwareImpl.cpp
-    HostTime.mm
-    pulse/AudioHardwareImplPA.cpp
-    pulse/AudioHardwareImplPAInput.cpp
-    pulse/AudioHardwareImplPAOutput.cpp
-    AudioHardwareStream.cpp
-    pulse/AudioHardwareStreamPA.cpp
-    pulse/AudioHardwareStreamPAInput.cpp
-    pulse/AudioHardwareStreamPAOutput.cpp
-    pulse/PADispatchMainLoop.cpp
+	HAL.cpp
+	HostTime.cpp
+	IOEngine.cpp
+	Listeners.cpp
+	Pulse.cpp
+	Server.cpp
 )
 
 add_framework(CoreAudio
