@@ -1,0 +1,235 @@
+diff --git a/include/indium/texture.hpp b/include/indium/texture.hpp
+index b4222dc..162de0b 100644
+--- a/include/indium/texture.hpp
++++ b/include/indium/texture.hpp
+@@ -87,5 +87,7 @@ namespace Indium {
+ 
+ 		virtual void replaceRegion(Region region, size_t mipmapLevel, const void* bytes, size_t bytesPerRow) = 0;
+ 		virtual void replaceRegion(Region region, size_t mipmapLevel, size_t slice, const void* bytes, size_t bytesPerRow, size_t bytesPerImage) = 0;
++
++		virtual void getBytes(void* bytes, size_t bytesPerRow, size_t bytesPerImage, Region region, size_t mipmapLevel, size_t slice) = 0;
+ 	};
+ };
+diff --git a/private-include/indium/device.private.hpp b/private-include/indium/device.private.hpp
+index 58f1794..e9139f8 100644
+--- a/private-include/indium/device.private.hpp
++++ b/private-include/indium/device.private.hpp
+@@ -109,6 +109,13 @@ namespace Indium {
+ 		//INDIUM_PROPERTY(VkQueue, p, P,resentQueue) = VK_NULL_HANDLE;
+ 		INDIUM_PROPERTY(VkCommandPool, o,O,neshotCommandPool) = VK_NULL_HANDLE;
+ 
++	private:
++		std::mutex _submitMutex;
++
++	public:
++		// Vulkan wants a queue or command pool used by one thread at a time.
++		std::mutex& submitMutex() { return _submitMutex; };
++
+ 		INDIUM_PROPERTY(VkPhysicalDeviceMemoryProperties, m, M,emoryProperties);
+ 		INDIUM_PROPERTY_READONLY(Feature, f, F,eatures);
+ 	};
+diff --git a/private-include/indium/texture.private.hpp b/private-include/indium/texture.private.hpp
+index ccc27bb..c23c960 100644
+--- a/private-include/indium/texture.private.hpp
++++ b/private-include/indium/texture.private.hpp
+@@ -10,6 +10,7 @@
+ 
+ namespace Indium {
+ 	class PrivateCommandBuffer;
++	class PrivateBuffer;
+ 
+ 	/**
+ 	 * An abstract base class for Indium textures.
+@@ -136,6 +137,7 @@ namespace Indium {
+ 
+ 		virtual void replaceRegion(Indium::Region region, size_t mipmapLevel, const void* bytes, size_t bytesPerRow) override;
+ 		virtual void replaceRegion(Indium::Region region, size_t mipmapLevel, size_t slice, const void* bytes, size_t bytesPerRow, size_t bytesPerImage) override;
++		virtual void getBytes(void* bytes, size_t bytesPerRow, size_t bytesPerImage, Region region, size_t mipmapLevel, size_t slice) override;
+ 
+ 		virtual void precommit(std::shared_ptr<Indium::PrivateCommandBuffer> cmdbuf) override;
+ 		virtual bool needsExportablePresentationSemaphore() const override;
+@@ -151,6 +153,8 @@ namespace Indium {
+ 		VkDeviceMemory _memory;
+ 		StorageMode _storageMode;
+ 
++		void transfer(std::shared_ptr<PrivateBuffer> buffer, bool toTexture, Region region, size_t mipmapLevel, size_t slice, size_t bytesPerRow, size_t bytesPerImage);
++
+ 	public:
+ 		ConcreteTexture(std::shared_ptr<PrivateDevice> device, const TextureDescriptor& descriptor);
+ 		virtual ~ConcreteTexture();
+@@ -175,5 +179,6 @@ namespace Indium {
+ 
+ 		virtual void replaceRegion(Indium::Region region, size_t mipmapLevel, const void* bytes, size_t bytesPerRow) override;
+ 		virtual void replaceRegion(Indium::Region region, size_t mipmapLevel, size_t slice, const void* bytes, size_t bytesPerRow, size_t bytesPerImage) override;
++		virtual void getBytes(void* bytes, size_t bytesPerRow, size_t bytesPerImage, Region region, size_t mipmapLevel, size_t slice) override;
+ 	};
+ };
+diff --git a/src/indium/command-buffer.cpp b/src/indium/command-buffer.cpp
+index 43f4a84..fcb3b39 100644
+--- a/src/indium/command-buffer.cpp
++++ b/src/indium/command-buffer.cpp
+@@ -252,11 +252,13 @@ void Indium::PrivateCommandBuffer::commit() {
+ 	//        the Device constructor tries to choose command queues that support as many operations as possible, but it's possible
+ 	//        that a particular device only supports certain operations on certain queues (e.g. maybe it only supports transfer operations
+ 	//        on an exclusive queue that doesn't support graphics or compute).
++	std::unique_lock submitLock(_privateDevice->submitMutex());
+ 	if (DynamicVK::vkQueueSubmit2(_privateDevice->graphicsQueue(), 1, &info, VK_NULL_HANDLE) != VK_SUCCESS) {
+ 		// TODO
+ 		abort();
+ 	}
+ 
++	submitLock.unlock();
+ 	lock.unlock();
+ 
+ 	// now that the binary semaphore signals are pending, we can allow them to be used
+diff --git a/src/indium/indium.cpp b/src/indium/indium.cpp
+index e7c06fe..3082ab4 100644
+--- a/src/indium/indium.cpp
++++ b/src/indium/indium.cpp
+@@ -59,7 +59,7 @@ void Indium::init(const char** additionalExtensions, size_t additionalExtensionC
+ 		}
+ 	}
+ 
+-	if (!foundValidationLayer) {
++	if (enableValidation && !foundValidationLayer) {
+ 		std::cerr << "Validation layer requested but not available. Ignoring..." << std::endl;
+ 		enableValidation = false;
+ 	}
+diff --git a/src/indium/texture.cpp b/src/indium/texture.cpp
+index 1e3e971..0d57e7b 100644
+--- a/src/indium/texture.cpp
++++ b/src/indium/texture.cpp
+@@ -208,11 +208,15 @@ std::shared_ptr<Indium::BinarySemaphore> Indium::TextureView::synchronizePresent
+ };
+ 
+ void Indium::TextureView::replaceRegion(Indium::Region region, size_t mipmapLevel, const void* bytes, size_t bytesPerRow) {
+-	throw std::runtime_error("TODO: support replaceRegion on texture views");
++	replaceRegion(region, mipmapLevel, 0, bytes, bytesPerRow, 0);
+ };
+ 
+ void Indium::TextureView::replaceRegion(Indium::Region region, size_t mipmapLevel, size_t slice, const void* bytes, size_t bytesPerRow, size_t bytesPerImage) {
+-	throw std::runtime_error("TODO: support replaceRegion on texture views");
++	_original->replaceRegion(region, _levels.start + mipmapLevel, _layers.start + slice, bytes, bytesPerRow, bytesPerImage);
++};
++
++void Indium::TextureView::getBytes(void* bytes, size_t bytesPerRow, size_t bytesPerImage, Region region, size_t mipmapLevel, size_t slice) {
++	_original->getBytes(bytes, bytesPerRow, bytesPerImage, region, _levels.start + mipmapLevel, _layers.start + slice);
+ };
+ 
+ void Indium::TextureView::precommit(std::shared_ptr<Indium::PrivateCommandBuffer> cmdbuf) {
+@@ -386,6 +390,8 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device,
+ 	DynamicVK::vkBindImageMemory(_device->device(), _image, _memory, 0);
+ 
+ 	// transition the image into the general layout
++	std::unique_lock lock(_device->submitMutex());
++
+ 	VkCommandBufferAllocateInfo cmdBufAllocInfo {};
+ 	cmdBufAllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+ 	cmdBufAllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+@@ -448,6 +454,8 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device,
+ 
+ 	DynamicVK::vkFreeCommandBuffers(_device->device(), _device->oneshotCommandPool(), 1, &cmdBuf);
+ 
++	lock.unlock();
++
+ 	VkImageViewCreateInfo info2 {};
+ 	info2.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+ 	info2.image = _image;
+@@ -554,17 +562,45 @@ void Indium::ConcreteTexture::replaceRegion(Indium::Region region, size_t mipmap
+ 	//        however, there's no simple way to do this in Vulkan while allowing (and sometimes requiring) non-linear tiling.
+ 	//        so, we have to fall back to submitting a command buffer with an encoded transfer operation.
+ 
+-	auto aspect = pixelFormatToVkImageAspectFlags(_descriptor.pixelFormat);
+-
+ 	// create a temporary buffer copy
+ 	// FIXME: this doesn't work for PVRTC textures
+ 	// actually, FIXME: this doesn't handle a few cases, particularly with array texture types (since i haven't seen those yet at all)
+ 	auto byteSize = bytesPerImage == 0 ? (region.size.height * bytesPerRow) : (region.size.depth * bytesPerImage);
+ 	auto tmpBuf = std::dynamic_pointer_cast<PrivateBuffer>(_device->newBuffer(bytes, byteSize, ResourceOptions::StorageModeShared));
++	transfer(tmpBuf, true, region, mipmapLevel, slice, bytesPerRow, bytesPerImage);
++};
++
++void Indium::ConcreteTexture::getBytes(void* bytes, size_t bytesPerRow, size_t bytesPerImage, Region region, size_t mipmapLevel, size_t slice) {
++	if (_storageMode == StorageMode::Private || _storageMode == StorageMode::Memoryless) {
++		throw std::runtime_error("Invalid usage of getBytes on a texture the CPU cannot access");
++	}
++
++	if (bytesPerImage == 0) {
++		bytesPerImage = region.size.height * bytesPerRow;
++	}
++	auto buffer = std::dynamic_pointer_cast<PrivateBuffer>(_device->newBuffer(region.size.depth * bytesPerImage, ResourceOptions::StorageModeShared));
++	transfer(buffer, false, region, mipmapLevel, slice, bytesPerRow, bytesPerImage);
++
++	// only the pixels of the region are written, not the padding between rows
++	size_t rowSize = region.size.width * pixelFormatToByteCount(_descriptor.pixelFormat);
++	for (size_t z = 0; z < region.size.depth; ++z) {
++		for (size_t y = 0; y < region.size.height; ++y) {
++			size_t offset = z * bytesPerImage + y * bytesPerRow;
++			std::memcpy(static_cast<char*>(bytes) + offset, static_cast<const char*>(buffer->contents()) + offset, rowSize);
++		}
++	}
++};
++
++void Indium::ConcreteTexture::transfer(std::shared_ptr<PrivateBuffer> buffer, bool toTexture, Region region, size_t mipmapLevel, size_t slice, size_t bytesPerRow, size_t bytesPerImage) {
++	auto aspect = pixelFormatToVkImageAspectFlags(_descriptor.pixelFormat);
++	auto transferAccess = toTexture ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_TRANSFER_READ_BIT;
++	auto transferLayout = toTexture ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+ 
+ 	// FIXME: handle compressed formats
+ 	size_t bytesPerPixel = pixelFormatToByteCount(_descriptor.pixelFormat);
+ 
++	std::unique_lock lock(_device->submitMutex());
++
+ 	VkCommandBufferAllocateInfo cmdBufAllocInfo {};
+ 	cmdBufAllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+ 	cmdBufAllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+@@ -583,13 +619,13 @@ void Indium::ConcreteTexture::replaceRegion(Indium::Region region, size_t mipmap
+ 
+ 	DynamicVK::vkBeginCommandBuffer(cmdBuf, &cmdBufBeginInfo);
+ 
+-	// first, transition the image to the optimal layout for transfer destinations
++	// first, transition the image to the optimal layout for the transfer
+ 	VkImageMemoryBarrier barrier {};
+ 	barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+-	barrier.srcAccessMask = VK_ACCESS_NONE;
+-	barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
++	barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
++	barrier.dstAccessMask = transferAccess;
+ 	barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+-	barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++	barrier.newLayout = transferLayout;
+ 	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+ 	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+ 	barrier.image = _image;
+@@ -599,7 +635,7 @@ void Indium::ConcreteTexture::replaceRegion(Indium::Region region, size_t mipmap
+ 	barrier.subresourceRange.baseArrayLayer = slice;
+ 	barrier.subresourceRange.layerCount = 1;
+ 
+-	DynamicVK::vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_NONE, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
++	DynamicVK::vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+ 
+ 	// now encode the copy
+ 	VkBufferImageCopy copyInfo {};
+@@ -616,14 +652,18 @@ void Indium::ConcreteTexture::replaceRegion(Indium::Region region, size_t mipmap
+ 	copyInfo.imageExtent.width = region.size.width;
+ 	copyInfo.imageExtent.height = region.size.height;
+ 	copyInfo.imageExtent.depth = region.size.depth;
+-	DynamicVK::vkCmdCopyBufferToImage(cmdBuf, tmpBuf->buffer(), _image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyInfo);
++	if (toTexture) {
++		DynamicVK::vkCmdCopyBufferToImage(cmdBuf, buffer->buffer(), _image, transferLayout, 1, &copyInfo);
++	} else {
++		DynamicVK::vkCmdCopyImageToBuffer(cmdBuf, _image, transferLayout, buffer->buffer(), 1, &copyInfo);
++	}
+ 
+ 	// finally, transition the image back to the general layout
+-	barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++	barrier.oldLayout = transferLayout;
+ 	barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+-	barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
++	barrier.srcAccessMask = transferAccess;
+ 	barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+-	DynamicVK::vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
++	DynamicVK::vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+ 
+ 	DynamicVK::vkEndCommandBuffer(cmdBuf);
+ 

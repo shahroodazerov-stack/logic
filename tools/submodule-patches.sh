@@ -28,7 +28,7 @@ save)
 	for path; do
 		path=${path%/}
 		patch=patches/submodules/$(name "$path").patch
-		pin=$(git ls-tree HEAD "$path" | awk '$2 == "commit" { print $3 }')
+		pin=$(git -C "$(dirname "$path")" ls-tree HEAD "$(basename "$path")" | awk '$2 == "commit" { print $3 }')
 		[ -n "$pin" ] || { echo "submodule-patches: $path is not a submodule" >&2; exit 1; }
 		index=$(mktemp -u)
 		GIT_INDEX_FILE=$index git -C "$path" read-tree "$pin"

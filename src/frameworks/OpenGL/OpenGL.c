@@ -428,3 +428,19 @@ CGLError CGLQueryRendererInfo(unsigned long display_mask, CGLRendererInfoObj *re
 CGLError CGLDestroyRendererInfo(CGLRendererInfoObj rend) {
     return kCGLNoError;
 }
+
+// All displays belong to one virtual screen, whose renderer can draw on any.
+CGLError CGLGetVirtualScreen(CGLContextObj context, GLint *screen) {
+    if (context == NULL)
+        return kCGLBadContext;
+    if (screen == NULL)
+        return kCGLBadAddress;
+    *screen = 0;
+    return kCGLNoError;
+}
+
+CGLError CGLSetVirtualScreen(CGLContextObj context, GLint screen) {
+    if (context == NULL)
+        return kCGLBadContext;
+    return screen == 0 ? kCGLNoError : kCGLBadValue;
+}

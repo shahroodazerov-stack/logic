@@ -20,7 +20,7 @@ RUN --mount=type=secret,id=bootstrap_ca,required=true,mode=0444 \
       python3 file binutils patch sudo xdg-user-dirs procps \
       libfuse-dev libudev-dev libc6-dev-i386 gcc-multilib \
       libcairo2-dev libgl1-mesa-dev libglu1-mesa-dev libegl1-mesa-dev \
-      libtiff5-dev libfreetype6-dev libelf-dev libxml2-dev \
+      libtiff5-dev libfreetype6-dev libharfbuzz-dev libelf-dev libxml2-dev \
       libfontconfig1-dev libbsd-dev libxrandr-dev libxcursor-dev libgif-dev \
       libavutil-dev libpulse-dev libavformat-dev libavcodec-dev \
       libswresample-dev libdbus-1-dev libxkbfile-dev libssl-dev \

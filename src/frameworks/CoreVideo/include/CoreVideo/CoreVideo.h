@@ -26,6 +26,7 @@
 
 #include <CoreVideo/CVReturn.h>
 #include <CoreVideo/CVBase.h>
+#include <CoreVideo/CVHostTime.h>
 
 #include <CoreVideo/CVDisplayLink.h>
 #include <CoreVideo/CVPixelBuffer.h>

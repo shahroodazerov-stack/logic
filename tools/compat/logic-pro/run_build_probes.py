@@ -230,7 +230,14 @@ def process_identity(pid: int, proc_root: Path = Path("/proc")) -> dict | None:
         raise ProbeFailure(f"Invalid process identity for PID {pid}") from error
 
 
-def namespace_users(namespace: str, proc_root: Path = Path("/proc")) -> list[int]:
+def namespace_users(namespace: str, proc_root: Path = Path("/proc"),
+                    created: int | None = None) -> list[int]:
+    """List the processes in a namespace.
+
+    Where the kernel hides the namespace of a process, one that is older than
+    the creator of the namespace (started at tick `created`) and never was its
+    child cannot be in there. Any other is an error.
+    """
     users = []
     for directory in proc_root.iterdir():
         if not directory.name.isdigit():
@@ -240,6 +247,11 @@ def namespace_users(namespace: str, proc_root: Path = Path("/proc")) -> list[int
                 users.append(int(directory.name))
         except (FileNotFoundError, ProcessLookupError):
             continue
+        except PermissionError:
+            text = (directory / "stat").read_text()
+            started = int(text[text.rindex(")") + 2:].split()[19])
+            if created is None or started >= created:
+                raise
     return sorted(users)
 
 
@@ -467,7 +479,7 @@ class Campaign:
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 current = process_identity(pid)
-                holders = namespace_users(namespace)
+                holders = namespace_users(namespace, created=identity["starttime"])
                 same_server = current is not None and current["starttime"] == identity["starttime"]
                 if not same_server and not holders:
                     self.lifecycle = {"server_before": identity, "server_exited": True,

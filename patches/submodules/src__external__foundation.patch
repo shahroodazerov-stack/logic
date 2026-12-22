@@ -1,0 +1,70 @@
+diff --git a/src/NSGeometry.m b/src/NSGeometry.m
+index 8975e57..118b464 100644
+--- a/src/NSGeometry.m
++++ b/src/NSGeometry.m
+@@ -12,6 +12,7 @@
+ #import <Foundation/NSScanner.h>
+ #import "NSConcreteScanner.h"
+ #import <Foundation/NSString.h>
++#import <Foundation/NSException.h>
+ 
+ #import <math.h>
+ 
+@@ -298,6 +299,57 @@ NSRect NSIntegralRect(NSRect aRect)
+ 	return rect;
+ }
+ 
++/* Aligns one axis. The options say how to round exactly two of its low edge,
++ * its high edge and its length. */
++static BOOL NSAlignAxis(CGFloat *origin, CGFloat *length, unsigned inward, unsigned outward, unsigned nearest)
++{
++	// bit 0: low edge, bit 1: high edge, bit 2: length
++	unsigned all = inward | outward | nearest;
++	if ((inward & outward) | (inward & nearest) | (outward & nearest) || (all != 3 && all != 5 && all != 6))
++		return NO;
++
++	CGFloat low = *origin, high = low + *length, size = *length;
++	if (all & 1)
++		low = inward & 1 ? ceil(low) : outward & 1 ? floor(low) : floor(low + 0.5);
++	if (all & 2)
++		high = inward & 2 ? floor(high) : outward & 2 ? ceil(high) : floor(high + 0.5);
++	if (all & 4)
++		size = inward & 4 ? floor(size) : outward & 4 ? ceil(size) : floor(size + 0.5);
++
++	if (all == 3)
++		size = MAX(high - low, 0);
++	else if (all == 6)
++		low = high - size;
++	*origin = low;
++	*length = size;
++	return YES;
++}
++
++NSRect NSIntegralRectWithOptions(NSRect aRect, NSAlignmentOptions opts)
++{
++	unsigned x[3], y[3];
++	for (int i = 0; i < 3; i++)
++	{
++		unsigned bits = (unsigned)(opts >> (8 * i));
++		x[i] = (bits & 1) | (bits >> 1 & 2) | (bits >> 2 & 4);
++		y[i] = (bits >> 1 & 1) | (bits >> 2 & 2) | (bits >> 3 & 4);
++	}
++	// A flipped rect only differs in which way the halves go.
++	BOOL flipped = (opts & NSAlignRectFlipped) != 0;
++	if (flipped)
++	{
++		aRect.origin.y = -NSMaxY(aRect);
++		for (int i = 0; i < 3; i++)
++			y[i] = (y[i] >> 1 & 1) | (y[i] << 1 & 2) | (y[i] & 4);
++	}
++	if (!NSAlignAxis(&aRect.origin.x, &aRect.size.width, x[0], x[1], x[2]) ||
++		!NSAlignAxis(&aRect.origin.y, &aRect.size.height, y[0], y[1], y[2]))
++		[NSException raise:NSInvalidArgumentException format:@"NSIntegralRectWithOptions: invalid options %#llx", (unsigned long long)opts];
++	if (flipped)
++		aRect.origin.y = -NSMaxY(aRect);
++	return aRect;
++}
++
+ void NSDivideRect(NSRect aRect, NSRect *slice, NSRect *remainder, CGFloat amount, NSRectEdge edge)
+ {
+ 	static NSRect sRect;

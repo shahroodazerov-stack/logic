@@ -22,12 +22,12 @@ add_framework(CoreVideo
     SOURCES
 	    src/constants.c
 	    src/stubs.c
-        src/CVDisplayLink.mm
+        src/CVDisplayLink.c
 
     DEPENDENCIES
         system
-        Foundation
+        CoreFoundation
+        OpenGL
         CoreGraphics
-        cxx
 )
 

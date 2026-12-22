@@ -1,0 +1,386 @@
+diff --git a/include/Metal/MTLDevice.h b/include/Metal/MTLDevice.h
+index a3efc96..f8ae404 100644
+--- a/include/Metal/MTLDevice.h
++++ b/include/Metal/MTLDevice.h
+@@ -18,10 +18,12 @@ METAL_DECLARATIONS_BEGIN
+ @protocol MTLBuffer;
+ @protocol MTLLibrary;
+ @protocol MTLRenderPipelineState;
++@protocol MTLTexture;
+ 
+ @class MTLComputePipelineDescriptor;
+ @class MTLAutoreleasedComputePipelineReflection;
+ @class MTLRenderPipelineDescriptor;
++@class MTLTextureDescriptor;
+ 
+ typedef NS_OPTIONS(NSUInteger, MTLPipelineOption) {
+ 	MTLPipelineOptionNone = 0,
+@@ -69,6 +71,8 @@ MTL_EXPORT void MTLRemoveDeviceObserver(id<NSObject> observer);
+                              length: (NSUInteger)length
+                             options: (MTLResourceOptions)options;
+ 
++- (id<MTLTexture>)newTextureWithDescriptor: (MTLTextureDescriptor*)descriptor;
++
+ - (id<MTLLibrary>)newDefaultLibrary;
+ 
+ - (id<MTLLibrary>)newDefaultLibraryWithBundle: (NSBundle*)bundle
+diff --git a/include/Metal/MTLTextureDescriptor.h b/include/Metal/MTLTextureDescriptor.h
+index 959d552..b4d4a1a 100644
+--- a/include/Metal/MTLTextureDescriptor.h
++++ b/include/Metal/MTLTextureDescriptor.h
+@@ -6,7 +6,43 @@
+ 
+ #import <Foundation/Foundation.h>
+ 
+-@interface MTLTextureDescriptor : NSObject
++#import <Metal/MTLDefines.h>
++#import <Metal/MTLPixelFormat.h>
++#import <Metal/MTLResource.h>
++#import <Metal/MTLTexture.h>
++
++METAL_DECLARATIONS_BEGIN
++
++MTL_EXPORT
++@interface MTLTextureDescriptor : NSObject <NSCopying>
++
++@property(readwrite, nonatomic) MTLTextureType textureType;
++@property(readwrite, nonatomic) MTLPixelFormat pixelFormat;
++@property(readwrite, nonatomic) NSUInteger width;
++@property(readwrite, nonatomic) NSUInteger height;
++@property(readwrite, nonatomic) NSUInteger depth;
++@property(readwrite, nonatomic) NSUInteger mipmapLevelCount;
++@property(readwrite, nonatomic) NSUInteger sampleCount;
++@property(readwrite, nonatomic) NSUInteger arrayLength;
++@property(readwrite, nonatomic) MTLResourceOptions resourceOptions;
++@property(readwrite, nonatomic) MTLCPUCacheMode cpuCacheMode;
++@property(readwrite, nonatomic) MTLStorageMode storageMode;
++@property(readwrite, nonatomic) MTLHazardTrackingMode hazardTrackingMode;
++@property(readwrite, nonatomic) MTLTextureUsage usage;
++@property(readwrite, nonatomic) BOOL allowGPUOptimizedContents;
++@property(readwrite, nonatomic) MTLTextureSwizzleChannels swizzle;
++
+++ (MTLTextureDescriptor*)texture2DDescriptorWithPixelFormat: (MTLPixelFormat)pixelFormat
++                                                      width: (NSUInteger)width
++                                                     height: (NSUInteger)height
++                                                  mipmapped: (BOOL)mipmapped;
++
+++ (MTLTextureDescriptor*)textureCubeDescriptorWithPixelFormat: (MTLPixelFormat)pixelFormat
++                                                         size: (NSUInteger)size
++                                                    mipmapped: (BOOL)mipmapped;
++
+ @end
+ 
++METAL_DECLARATIONS_END
++
+ #endif // _METAL_MTLTEXTUREDESCRIPTOR_H_
+diff --git a/src/Metal/MTLCommandBuffer.mm b/src/Metal/MTLCommandBuffer.mm
+index 7dedaa0..ef0292f 100644
+--- a/src/Metal/MTLCommandBuffer.mm
++++ b/src/Metal/MTLCommandBuffer.mm
+@@ -5,7 +5,7 @@
+ #import <Metal/MTLComputeCommandEncoderInternal.h>
+ #import <Metal/MTLDevice.h>
+ #import <Metal/MTLCommandQueue.h>
+-#import <Metal/MTLDrawableInternal.h>
++#import <Metal/MTLDrawable.h>
+ #import <Metal/stubs.h>
+ #import <Metal/MTLRenderCommandEncoderInternal.h>
+ 
+@@ -65,7 +65,7 @@ struct MTLCommandBufferHandlerWrapper {
+ 	if (self != nil) {
+ 		_commandBuffer = commandBuffer;
+ 		_device = [commandQueue.device retain];
+-		_commandQueue = [_commandQueue retain];
++		_commandQueue = [commandQueue retain];
+ 	}
+ 	return self;
+ }
+@@ -126,7 +126,10 @@ struct MTLCommandBufferHandlerWrapper {
+ 
+ - (void)presentDrawable: (id<MTLDrawable>)drawable
+ {
+-	_commandBuffer->presentDrawable(((id<MTLDrawableInternal>)drawable).drawable);
++	// drawables are shown by reading them back, so rendering has to be done
++	[self addCompletedHandler: ^(id<MTLCommandBuffer> buffer) {
++		[drawable present];
++	}];
+ }
+ 
+ - (void)commit
+diff --git a/src/Metal/MTLDevice.mm b/src/Metal/MTLDevice.mm
+index f58184a..f7ed95d 100644
+--- a/src/Metal/MTLDevice.mm
++++ b/src/Metal/MTLDevice.mm
+@@ -3,11 +3,17 @@
+ 
+ #import <Metal/MTLDeviceInternal.h>
+ #import <dispatch/dispatch.h>
++#include <stdlib.h>
++#if DARLING_METAL_ENABLED
++#include <indium/indium.hpp>
++#endif
+ #import <Metal/MTLLibraryInternal.h>
+ #import <Metal/MTLComputePipelineInternal.h>
+ #import <Metal/MTLCommandQueueInternal.h>
+ #import <Metal/MTLBufferInternal.h>
+ #import <Metal/MTLLibraryInternal.h>
++#import <Metal/MTLTextureDescriptor.h>
++#import <Metal/MTLTextureInternal.h>
+ #import <Metal/stubs.h>
+ #import <Metal/MTLRenderPipelineInternal.h>
+ 
+@@ -23,6 +29,9 @@ static MTLDeviceInternal* systemDefaultDevice = nil;
+ 
+ static void ensureDevices(void) {
+ 	dispatch_once(&devicesInitToken, ^{
++		// programs that merely link to us (AppKit does) must not pay for Vulkan
++		Indium::init(nullptr, 0, getenv("METAL_INDIUM_VALIDATION") != nullptr);
++
+ 		devices = [NSMutableArray new];
+ 
+ 		// for now, we just have the system default device
+@@ -47,6 +56,7 @@ void MTLDeviceDestroyAll(void) {
+ 
+ 	if (devices) {
+ 		[devices release];
++		Indium::finit();
+ 	}
+ };
+ 
+@@ -238,6 +248,31 @@ void MTLRemoveDeviceObserver(id<NSObject> observer) {
+ 	return [[MTLBufferInternal alloc] initWithBuffer: buf device: self resourceOptions: options];
+ }
+ 
++- (id<MTLTexture>)newTextureWithDescriptor: (MTLTextureDescriptor*)descriptor
++{
++	if (descriptor == nil || descriptor.pixelFormat == MTLPixelFormatInvalid || descriptor.width == 0 || descriptor.height == 0 || descriptor.depth == 0) {
++		return nil;
++	}
++	Indium::TextureDescriptor desc {};
++	desc.textureType = static_cast<Indium::TextureType>(descriptor.textureType);
++	desc.pixelFormat = static_cast<Indium::PixelFormat>(descriptor.pixelFormat);
++	desc.width = descriptor.width;
++	desc.height = descriptor.height;
++	desc.depth = descriptor.depth;
++	desc.mipmapLevelCount = descriptor.mipmapLevelCount;
++	desc.sampleCount = descriptor.sampleCount;
++	desc.arrayLength = descriptor.arrayLength;
++	desc.resourceOptions = static_cast<Indium::ResourceOptions>(descriptor.resourceOptions);
++	desc.allowGPUOptimizedContents = descriptor.allowGPUOptimizedContents;
++	desc.usage = static_cast<Indium::TextureUsage>(descriptor.usage);
++	desc.swizzle = MTLTextureSwizzleChannelsToIndium(descriptor.swizzle);
++	auto texture = _device->newTexture(desc);
++	if (!texture) {
++		return nil;
++	}
++	return [[MTLTextureInternal alloc] initWithTexture: texture device: self resourceOptions: descriptor.resourceOptions];
++}
++
+ - (id<MTLLibrary>)newDefaultLibrary
+ {
+ 	return [self newDefaultLibraryWithBundle: [NSBundle mainBundle] error: nil];
+diff --git a/src/Metal/MTLTexture.mm b/src/Metal/MTLTexture.mm
+index 6c71fb9..b307763 100644
+--- a/src/Metal/MTLTexture.mm
++++ b/src/Metal/MTLTexture.mm
+@@ -182,8 +182,7 @@
+       fromRegion: (MTLRegion)region
+      mipmapLevel: (NSUInteger)level
+ {
+-	NSLog(@"STUB: getBytes:bytesPerRow:fromRegion:mipmapLevel:");
+-	abort();
++	_texture->getBytes(pixelBytes, bytesPerRow, 0, MTLRegionToIndium(region), level, 0);
+ }
+ 
+ - (void)getBytes: (void*)pixelBytes
+@@ -193,8 +192,7 @@
+      mipmapLevel: (NSUInteger)level
+            slice: (NSUInteger)slice
+ {
+-	NSLog(@"STUB: getBytes:bytesPerRow:bytesPerImage:fromRegion:mipmapLevel:slice:");
+-	abort();
++	_texture->getBytes(pixelBytes, bytesPerRow, bytesPerImage, MTLRegionToIndium(region), level, slice);
+ }
+ 
+ #else
+diff --git a/src/Metal/MTLTextureDescriptor.mm b/src/Metal/MTLTextureDescriptor.mm
+index 37cccb3..0d74b0f 100644
+--- a/src/Metal/MTLTextureDescriptor.mm
++++ b/src/Metal/MTLTextureDescriptor.mm
+@@ -2,23 +2,122 @@
+ // SPDX-License-Identifier: MPL-2.0
+ 
+ #import <Metal/MTLTextureDescriptor.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
+ 
+ @implementation MTLTextureDescriptor
+ 
+-#if DARLING_METAL_ENABLED
++@synthesize textureType = _textureType;
++@synthesize pixelFormat = _pixelFormat;
++@synthesize width = _width;
++@synthesize height = _height;
++@synthesize depth = _depth;
++@synthesize mipmapLevelCount = _mipmapLevelCount;
++@synthesize sampleCount = _sampleCount;
++@synthesize arrayLength = _arrayLength;
++@synthesize resourceOptions = _resourceOptions;
++@synthesize usage = _usage;
++@synthesize allowGPUOptimizedContents = _allowGPUOptimizedContents;
++@synthesize swizzle = _swizzle;
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
+++ (MTLTextureDescriptor*)texture2DDescriptorWithPixelFormat: (MTLPixelFormat)pixelFormat
++                                                      width: (NSUInteger)width
++                                                     height: (NSUInteger)height
++                                                  mipmapped: (BOOL)mipmapped
+ {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++	MTLTextureDescriptor* descriptor = [[self new] autorelease];
++	descriptor.pixelFormat = pixelFormat;
++	descriptor.width = width;
++	descriptor.height = height;
++	if (mipmapped) {
++		// a full chain, down to one texel
++		for (NSUInteger size = MAX(width, height); size > 1; size /= 2) {
++			++descriptor.mipmapLevelCount;
++		}
++	}
++	return descriptor;
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation
+++ (MTLTextureDescriptor*)textureCubeDescriptorWithPixelFormat: (MTLPixelFormat)pixelFormat
++                                                         size: (NSUInteger)size
++                                                    mipmapped: (BOOL)mipmapped
+ {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++	MTLTextureDescriptor* descriptor = [self texture2DDescriptorWithPixelFormat: pixelFormat width: size height: size mipmapped: mipmapped];
++	descriptor.textureType = MTLTextureTypeCube;
++	return descriptor;
+ }
+ 
+-#endif
++- (instancetype)init
++{
++	self = [super init];
++	if (self != nil) {
++		_textureType = MTLTextureType2D;
++		_pixelFormat = MTLPixelFormatRGBA8Unorm;
++		_width = 1;
++		_height = 1;
++		_depth = 1;
++		_mipmapLevelCount = 1;
++		_sampleCount = 1;
++		_arrayLength = 1;
++		_resourceOptions = MTLResourceStorageModeManaged;
++		_usage = MTLTextureUsageShaderRead;
++		_allowGPUOptimizedContents = YES;
++		_swizzle = MTLTextureSwizzleChannelsDefault;
++	}
++	return self;
++}
++
++- (id)copyWithZone: (NSZone*)zone
++{
++	MTLTextureDescriptor* copy = [[[self class] allocWithZone: zone] init];
++	copy.textureType = _textureType;
++	copy.pixelFormat = _pixelFormat;
++	copy.width = _width;
++	copy.height = _height;
++	copy.depth = _depth;
++	copy.mipmapLevelCount = _mipmapLevelCount;
++	copy.sampleCount = _sampleCount;
++	copy.arrayLength = _arrayLength;
++	copy.resourceOptions = _resourceOptions;
++	copy.usage = _usage;
++	copy.allowGPUOptimizedContents = _allowGPUOptimizedContents;
++	copy.swizzle = _swizzle;
++	return copy;
++}
++
++// the modes are parts of the options
++
++- (void)setMode: (NSUInteger)mode shift: (NSUInteger)shift
++{
++	_resourceOptions = static_cast<MTLResourceOptions>((_resourceOptions & ~(static_cast<NSUInteger>(0x0f) << shift)) | (mode << shift));
++}
++
++- (MTLCPUCacheMode)cpuCacheMode
++{
++	return static_cast<MTLCPUCacheMode>((_resourceOptions >> MTLResourceCPUCacheModeShift) & 0x0f);
++}
++
++- (void)setCpuCacheMode: (MTLCPUCacheMode)mode
++{
++	[self setMode: mode shift: MTLResourceCPUCacheModeShift];
++}
++
++- (MTLStorageMode)storageMode
++{
++	return static_cast<MTLStorageMode>((_resourceOptions >> MTLResourceStorageModeShift) & 0x0f);
++}
++
++- (void)setStorageMode: (MTLStorageMode)mode
++{
++	[self setMode: mode shift: MTLResourceStorageModeShift];
++}
++
++- (MTLHazardTrackingMode)hazardTrackingMode
++{
++	return static_cast<MTLHazardTrackingMode>((_resourceOptions >> MTLResourceHazardTrackingModeShift) & 0x0f);
++}
++
++- (void)setHazardTrackingMode: (MTLHazardTrackingMode)mode
++{
++	[self setMode: mode shift: MTLResourceHazardTrackingModeShift];
++}
+ 
+ @end
+diff --git a/src/Metal/Metal.mm b/src/Metal/Metal.mm
+index dfe5174..3239fe1 100644
+--- a/src/Metal/Metal.mm
++++ b/src/Metal/Metal.mm
+@@ -2,41 +2,13 @@
+ // SPDX-License-Identifier: MPL-2.0
+ 
+ #import <Metal/Metal.h>
+-#if DARLING_METAL_ENABLED
+-#include <indium/indium.hpp>
+-#endif
+ #import <Metal/MTLDeviceInternal.h>
+-#import <Metal/stubs.h>
+ 
+ #if DARLING_METAL_ENABLED
+ 
+-// TODO: add some extension here that MetalKit needs.
+-//
+-// because MetalKit gets loaded after we do, it has no way to tell us what extensions it needs.
+-// so, we have to hardcode it here and always require those extensions, even if we don't actually
+-// use MetalKit. TODO: find some way to avoid hardcoding these extensions.
+-static const char* additionalExtensions[] = {
+-	// we don't render to these directly; see CAMetalDrawable.mm (in Cocotron's QuartzCore) for more details
+-	//"VK_KHR_xlib_surface",
+-	//"VK_KHR_surface",
+-	//"VK_KHR_swapchain",
+-};
+-
+-__attribute__((constructor))
+-static void initMetal(void) {
+-	bool enableValidation = false;
+-
+-	if (getenv("METAL_INDIUM_VALIDATION")) {
+-		enableValidation = true;
+-	}
+-
+-	Indium::init(additionalExtensions, sizeof(additionalExtensions) / sizeof(*additionalExtensions), enableValidation);
+-};
+-
+ __attribute__((destructor))
+ static void finitMetal(void) {
+ 	MTLDeviceDestroyAll();
+-	Indium::finit();
+ };
+ 
+ #endif
