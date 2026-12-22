@@ -26,6 +26,8 @@ set(libm_sources
 	#Source/version_info.c
 )
 
+set_source_files_properties(Source/sincos.c PROPERTIES COMPILE_FLAGS -fno-builtin)
+
 if (TARGET_i386 OR TARGET_x86_64)
 	set(libm_sources ${libm_sources}
 		Source/Intel/acos.c
