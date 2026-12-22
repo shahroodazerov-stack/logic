@@ -21,5 +21,11 @@
 #ifndef _Accelerate_H_
 #define _Accelerate_H_
 
+#include "vForce.h"
+#include "vDSP.h"
+#include "cblas.h"
+#include "clapack.h"
+#include "BNNS.h"
+
 
 #endif

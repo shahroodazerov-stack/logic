@@ -1,0 +1,1 @@
+../../vecLib/LAPACK/include/LAPACK/LAPACK.h
