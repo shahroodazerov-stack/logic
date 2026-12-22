@@ -1,0 +1,363 @@
+diff --git a/src/common/kevent.c b/src/common/kevent.c
+index f5d53a2..04a6dcc 100644
+--- a/src/common/kevent.c
++++ b/src/common/kevent.c
+@@ -17,6 +17,8 @@
+ /* To get asprintf(3) */
+ #define _GNU_SOURCE
+ 
++#include <mach/clock_types.h>
++#include <time.h>
+ #include <assert.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -385,6 +387,15 @@ kevent64_impl(int kqfd, const struct kevent64_s *changelist, int nchanges,
+         nevents = MAX_KEVENT;
+     if ((flags & KEVENT_FLAG_ERROR_EVENTS) == 0 && nevents > 0) {
+         const struct timespec* ts = (flags & KEVENT_FLAG_IMMEDIATE) ? (&timeout_zero) : timeout;
++        struct timespec left;
++        uint64_t deadline = 0;
++        if (ts != NULL && (ts->tv_sec > 0 || ts->tv_nsec > 0)) {
++            const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++            if ((uint64_t)ts->tv_sec >= (UINT64_MAX - now) / NSEC_PER_SEC - 1)
++                ts = NULL;
++            else
++                deadline = now + ts->tv_sec * NSEC_PER_SEC + ts->tv_nsec;
++        }
+ again:
+         rv = kqops.kevent_wait(kq, nevents, ts);
+         dbg_printf("kqops.kevent_wait returned %d", rv);
+@@ -399,10 +410,16 @@ again:
+         kqueue_unlock(kq);
+ 
+         if (rv == 0) {
+-            /* Timeout reached */
+-            /* Avoid returning 0 when waiting indefinitely in case of spurious wakeups */
++            /* Timeout reached? Not if the wakeup was spurious, or the wait shorter than asked for */
+             if (ts == NULL)
+                 goto again;
++            const uint64_t now = deadline ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
++            if (now < deadline) {
++                left.tv_sec = (deadline - now) / NSEC_PER_SEC;
++                left.tv_nsec = (deadline - now) % NSEC_PER_SEC;
++                ts = &left;
++                goto again;
++            }
+         } else {
+             dbg_printf("(%u) kevent_wait failed", myid);
+             goto out;
+diff --git a/src/linux/platform.c b/src/linux/platform.c
+index 482ffb2..4516025 100644
+--- a/src/linux/platform.c
++++ b/src/linux/platform.c
+@@ -128,7 +128,7 @@ linux_kevent_wait_hires(
+     if (n < 0) {
+         if (errno == EINTR) {
+             dbg_puts("signal caught");
+-            return (-1);
++            return (0);
+         }
+         dbg_perror("ppoll(2) or pselect(2)");
+         return (-1);
+@@ -160,7 +160,7 @@ linux_kevent_wait(
+ 	struct epoll_event* epevt;
+ 
+     /* Use a high-resolution syscall if the timeout value is less than one millisecond.  */
+-    if (ts != NULL && ts->tv_sec == 0 && ts->tv_nsec > 0 && ts->tv_nsec < 1000000) {
++    if (ts != NULL && ts->tv_sec == 0 && ts->tv_nsec > 0 && ts->tv_nsec < 1000000 && kqueue_epfd(kq) < FD_SETSIZE) {
+         nret = linux_kevent_wait_hires(kq, ts);
+         if (nret <= 0)
+             return (nret);
+@@ -171,17 +171,20 @@ linux_kevent_wait(
+         /* Convert timeout to the format used by epoll_wait() */
+         if (ts == NULL) 
+             timeout = -1;
++        else if (ts->tv_sec >= INT_MAX / 1000 - 1)
++            timeout = INT_MAX;
++        else if (ts->tv_sec == 0 && ts->tv_nsec > 0 && ts->tv_nsec < 1000000)
++            timeout = 1;
+         else
+             timeout = (1000 * ts->tv_sec) + (ts->tv_nsec / 1000000);
+     }
+ 
+ 	epevt = epevt_get();
+     dbg_puts("waiting for events");
+-restart:
+     nret = epoll_wait(kqueue_epfd(kq), &epevt[0], nevents, timeout);
+     if (nret < 0) {
+-        if (errno == EINTR) // only happens when ptrace() is called
+-           goto restart;
++        if (errno == EINTR) // the caller waits for the time that is left
++            return (0);
+         dbg_perror("epoll_wait");
+         return (-1);
+     }
+diff --git a/src/linux/platform.h b/src/linux/platform.h
+index 0c78e3b..f30493b 100644
+--- a/src/linux/platform.h
++++ b/src/linux/platform.h
+@@ -74,7 +74,10 @@ extern long int syscall (long int __sysno, ...);
+     }; \
+     union { \
+         int kn_timerfd; \
+-        int kn_signalfd; \
++        struct { \
++            int kn_signalfd; \
++            int kn_blockedfd; \
++        }; \
+         int kn_inotifyfd; \
+         int kn_eventfd; \
+         int kn_dupfd; \
+diff --git a/src/linux/signal.c b/src/linux/signal.c
+index 27e8da3..cbe640e 100644
+--- a/src/linux/signal.c
++++ b/src/linux/signal.c
+@@ -15,6 +15,8 @@
+  */
+ 
+ #include "private.h"
++#include <pthread.h>
++#include <darling/emulation/linux_premigration/ext/for-libkqueue.h>
+ 
+ #if HAVE_SYS_SIGNALFD_H
+ # include <sys/signalfd.h>
+@@ -43,21 +45,26 @@ struct signalfd_siginfo
+ };
+ #endif
+ 
+-static void
++/* Returns how often the signal occurred */
++static uint64_t
+ signalfd_reset(int sigfd)
+ {
+-    struct signalfd_siginfo sig;
++    union {
++        struct signalfd_siginfo sig;
++        uint64_t count;
++    } u;
+     ssize_t n;
+ 
+-    /* Discard any pending signal */
+-    n = read(sigfd, &sig, sizeof(sig));
+-    if (n < 0 || n != sizeof(sig)) {
+-        if (errno == EWOULDBLOCK)
+-            return;
+-        //FIXME: eintr?
+-        dbg_perror("read(2) from signalfd");
+-        abort();
+-    }
++    n = read(sigfd, &u, sizeof(u));
++    if (n == sizeof(u.count))
++        return (u.count);
++    if (n == sizeof(u.sig))
++        return (1);
++    if (n < 0 && (errno == EWOULDBLOCK || errno == EINTR))
++        return (0);
++
++    dbg_perror("read(2) from signalfd");
++    abort();
+ }
+ 
+ static int
+@@ -79,133 +86,114 @@ signalfd_add(int epfd, int sigfd, void *ptr)
+     return (0);
+ }
+ 
+-static int
+-signalfd_create(int epfd, void *ptr, int signum)
++static void
++signalfd_close(int epfd, int sigfd)
+ {
+-    static int flags = SFD_NONBLOCK;
+-    sigset_t sigmask;
+-    int sigfd;
+-
+-    /* Create a signalfd */
+-    sigemptyset(&sigmask);
+-    sigaddset(&sigmask, signum);
+-    sigfd = signalfd(-1, &sigmask, flags);
+-
+-    /* WORKAROUND: Flags are broken on kernels older than Linux 2.6.27 */
+-    if (sigfd < 0 && errno == EINVAL && flags != 0) {
+-        flags = 0;
+-        sigfd = signalfd(-1, &sigmask, flags);
+-    }
+-    if (sigfd < 0) {
+-        dbg_perror("signalfd(2)");
+-        goto errout;
+-    }
+-    fcntl(sigfd, F_SETFD, FD_CLOEXEC);
+-
+-    /* Block the signal handler from being invoked */
+-    if (sigprocmask(SIG_BLOCK, &sigmask, NULL) < 0) {
+-        dbg_perror("sigprocmask(2)");
+-        goto errout;
+-    }
+-
+-    signalfd_reset(sigfd);
+-
+-    if (signalfd_add(epfd, sigfd, ptr) < 0)
+-        goto errout;
+-
+-    dbg_printf("added sigfd %d to epfd %d (signum=%d)", sigfd, epfd, signum);
+-
+-    return (sigfd);
+-
+-errout:
+-    (void) __close_for_kqueue(sigfd);
+-    return (-1);
++    /* It isn't in the set after disable() */
++    if (epoll_ctl(epfd, EPOLL_CTL_DEL, sigfd, NULL) < 0 && errno != ENOENT)
++        dbg_perror("epoll_ctl(2)");
++    if (__close_for_kqueue(sigfd) < 0)
++        dbg_perror("close(2)");
+ }
+ 
+ int
+ evfilt_signal_copyout(struct kevent64_s *dst, struct knote *src, void *x UNUSED)
+ {
+-    int sigfd;
+-
+-    sigfd = src->kdata.kn_signalfd;
+-
+-    signalfd_reset(sigfd);
+-
+     kevent_int_to_64(&src->kev, dst);
+-    /* NOTE: dst->data should be the number of times the signal occurred,
+-       but that information is not available.
+-     */
+-    dst->data = 1;  
++    dst->data = signalfd_reset(src->kdata.kn_signalfd);
++    if (src->kdata.kn_blockedfd != -1)
++        dst->data += signalfd_reset(src->kdata.kn_blockedfd);
++    if (dst->data == 0)
++        dst->filter = EVFILT_DROP;
+ 
+     return (0);
+ }
+ 
+ int
+-evfilt_signal_knote_create(struct filter *filt, struct knote *kn)
++evfilt_signal_knote_enable(struct filter *filt, struct knote *kn)
+ {
+-    int fd;
+-
+-    fd = signalfd_create(filter_epfd(filt), kn, kn->kev.ident);
+-    if (fd > 0) {
+-        kn->kev.flags |= EV_CLEAR;
+-        kn->kdata.kn_signalfd = fd;
+-        return (0);
+-    } else {
+-        kn->kdata.kn_signalfd = -1;
++    dbg_printf("enabling ident %u", (unsigned int) kn->kev.ident);
++    if (signalfd_add(filter_epfd(filt), kn->kdata.kn_signalfd, kn) < 0)
+         return (-1);
+-    }
++    if (kn->kdata.kn_blockedfd != -1)
++        return signalfd_add(filter_epfd(filt), kn->kdata.kn_blockedfd, kn);
++    return (0);
+ }
+ 
+ int
+-evfilt_signal_knote_modify(struct filter *filt UNUSED, 
+-        struct knote *kn UNUSED, 
+-        const struct kevent64_s *kev UNUSED)
++evfilt_signal_knote_disable(struct filter *filt, struct knote *kn)
+ {
+-    /* Nothing to do since the signal number does not change. */
+-
+-    return (0);
++    dbg_printf("disabling ident %u", (unsigned int) kn->kev.ident);
++    /* Signals are still counted meanwhile */
++    if (kn->kdata.kn_blockedfd != -1)
++        (void) epoll_ctl(filter_epfd(filt), EPOLL_CTL_DEL, kn->kdata.kn_blockedfd, NULL);
++    return epoll_ctl(filter_epfd(filt), EPOLL_CTL_DEL, kn->kdata.kn_signalfd, NULL);
+ }
+ 
+ int
+ evfilt_signal_knote_delete(struct filter *filt, struct knote *kn)
+ {
+-    const int sigfd = kn->kdata.kn_signalfd;
+-
+-    /* Needed so that delete() can be called after disable() */
++    /* The descriptor is ours no more after the first delete() */
+     if (kn->kdata.kn_signalfd == -1)
+         return (0);
+ 
+-    if (epoll_ctl(filter_epfd(filt), EPOLL_CTL_DEL, sigfd, NULL) < 0) {
+-        dbg_perror("epoll_ctl(2)");
++    _sig_unwatch_4libkqueue(kn->kev.ident, kn->kdata.kn_signalfd);
++    signalfd_close(filter_epfd(filt), kn->kdata.kn_signalfd);
++    kn->kdata.kn_signalfd = -1;
++
++    if (kn->kdata.kn_blockedfd != -1)
++        signalfd_close(filter_epfd(filt), kn->kdata.kn_blockedfd);
++    kn->kdata.kn_blockedfd = -1;
++
++    return (0);
++}
++
++int
++evfilt_signal_knote_create(struct filter *filt, struct knote *kn)
++{
++    const int signum = kn->kev.ident;
++    sigset_t sigmask, blocked;
++
++    /*
++     * The filter reports every signal the process gets, whether it is handled or
++     * ignored, and leaves that to happen.
++     */
++    kn->kdata.kn_blockedfd = -1;
++    kn->kdata.kn_signalfd = _sig_watch_4libkqueue(signum);
++    if (kn->kdata.kn_signalfd < 0) {
++        kn->kdata.kn_signalfd = -1;
+         return (-1);
+     }
+ 
+-    if (__close_for_kqueue(sigfd) < 0) {
+-        dbg_perror("close(2)");
++    /*
++     * Signals that the program blocks aren't delivered, and are taken from a signalfd.
++     * ponytail: noticed only when it's the main thread that adds the event with the
++     * signal blocked; other threads commonly block everything, as libdispatch's do.
++     */
++    sigemptyset(&sigmask);
++    sigaddset(&sigmask, signum);
++    if (pthread_main_np() && sigprocmask(SIG_BLOCK, NULL, &blocked) == 0 && sigismember(&blocked, signum))
++        kn->kdata.kn_blockedfd = signalfd(-1, &sigmask, SFD_NONBLOCK | SFD_CLOEXEC);
++
++    if (evfilt_signal_knote_enable(filt, kn) < 0) {
++        (void) evfilt_signal_knote_delete(filt, kn);
+         return (-1);
+     }
+-
+-    /* NOTE: This does not call sigprocmask(3) to unblock the signal. */
+-    kn->kdata.kn_signalfd = -1;
++    kn->kev.flags |= EV_CLEAR;
+ 
+     return (0);
+ }
+ 
+ int
+-evfilt_signal_knote_enable(struct filter *filt, struct knote *kn)
++evfilt_signal_knote_modify(struct filter *filt UNUSED,
++        struct knote *kn UNUSED,
++        const struct kevent64_s *kev UNUSED)
+ {
+-    dbg_printf("enabling ident %u", (unsigned int) kn->kev.ident);
+-    return evfilt_signal_knote_create(filt, kn);
+-}
++    /* Nothing to do since the signal number does not change. */
+ 
+-int
+-evfilt_signal_knote_disable(struct filter *filt, struct knote *kn)
+-{
+-    dbg_printf("disabling ident %u", (unsigned int) kn->kev.ident);
+-    return evfilt_signal_knote_delete(filt, kn);
++    return (0);
+ }
+ 
+-
+ const struct filter evfilt_signal = {
+     EVFILT_SIGNAL,
+     NULL,

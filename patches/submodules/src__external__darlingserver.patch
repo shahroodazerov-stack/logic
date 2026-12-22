@@ -10,8 +10,1524 @@ index 4920879..2a64771 100644
  )
  
  add_dependencies(darlingserver
+diff --git a/duct-tape/include/darlingserver/duct-tape/hooks.h b/duct-tape/include/darlingserver/duct-tape/hooks.h
+index 1dde8b7..3def64d 100644
+--- a/duct-tape/include/darlingserver/duct-tape/hooks.h
++++ b/duct-tape/include/darlingserver/duct-tape/hooks.h
+@@ -41,6 +41,7 @@ typedef dtape_thread_t* (*dtape_hook_thread_lookup_f)(int id, bool id_is_nsid, b
+ typedef dtape_thread_t* (*dtape_hook_thread_lookup_eternal_f)(dtape_eternal_id_t eid, bool retain);
+ typedef dtape_thread_state_t (*dtape_hook_thread_get_state_f)(void* thread_context);
+ typedef int (*dtape_hook_thread_send_signal_f)(void* thread_context, int signal);
++typedef void (*dtape_hook_thread_set_real_time_f)(void* thread_context, bool real_time);
+ typedef void (*dtape_hook_thread_context_dispose_f)(void* thread_context);
+ typedef dtape_eternal_id_t (*dtape_hook_thread_eternal_id_f)(void* thread_context);
+ 
+@@ -55,6 +56,7 @@ typedef dtape_task_t* (*dtape_hook_task_lookup_f)(int id, bool id_is_nsid, bool
+ typedef dtape_task_t* (*dtape_hook_task_lookup_eternal_f)(dtape_eternal_id_t eid, bool retain);
+ typedef void (*dtape_hook_task_get_memory_info_f)(void* task_context, dtape_memory_info_t* memory_info);
+ typedef bool (*dtape_hook_task_get_memory_region_info_f)(void* task_context, uintptr_t address, dtape_memory_region_info_t* memory_region_info);
++typedef bool (*dtape_hook_file_identity_f)(int fd, uint64_t* device, uint64_t* inode);
+ typedef uintptr_t (*dtape_hook_task_allocate_pages_f)(void* task_context, size_t page_count, int protection, uintptr_t address_hint, dtape_memory_flags_t flags);
+ typedef int (*dtape_hook_task_free_pages_f)(void* task_context, uintptr_t address, size_t page_count);
+ typedef uintptr_t (*dtape_hook_task_map_file_f)(void* task_context, int fd, size_t page_count, int protection, uintptr_t address_hint, size_t page_offset, dtape_memory_flags_t flags);
+@@ -92,6 +94,7 @@ typedef struct dtape_hooks {
+ 	dtape_hook_thread_lookup_eternal_f thread_lookup_eternal;
+ 	dtape_hook_thread_get_state_f thread_get_state;
+ 	dtape_hook_thread_send_signal_f thread_send_signal;
++	dtape_hook_thread_set_real_time_f thread_set_real_time;
+ 	dtape_hook_thread_context_dispose_f thread_context_dispose;
+ 	dtape_hook_thread_eternal_id_f thread_eternal_id;
+ 
+@@ -106,6 +109,7 @@ typedef struct dtape_hooks {
+ 	dtape_hook_task_lookup_eternal_f task_lookup_eternal;
+ 	dtape_hook_task_get_memory_info_f task_get_memory_info;
+ 	dtape_hook_task_get_memory_region_info_f task_get_memory_region_info;
++	dtape_hook_file_identity_f file_identity;
+ 	dtape_hook_task_allocate_pages_f task_allocate_pages;
+ 	dtape_hook_task_free_pages_f task_free_pages;
+ 	dtape_hook_task_map_file_f task_map_file;
+diff --git a/duct-tape/include/darlingserver/duct-tape/types.h b/duct-tape/include/darlingserver/duct-tape/types.h
+index b53134d..45211c7 100644
+--- a/duct-tape/include/darlingserver/duct-tape/types.h
++++ b/duct-tape/include/darlingserver/duct-tape/types.h
+@@ -49,6 +49,8 @@ typedef struct dtape_memory_region_info {
+ 	uint64_t map_offset;
+ 	dtape_memory_protection_t protection;
+ 	bool shared;
++	uint64_t device;
++	uint64_t inode;
+ } dtape_memory_region_info_t;
+ 
+ typedef enum dtape_memory_flags {
+diff --git a/duct-tape/internal-include/darlingserver/duct-tape/memory.h b/duct-tape/internal-include/darlingserver/duct-tape/memory.h
+index d0a83c0..145959b 100644
+--- a/duct-tape/internal-include/darlingserver/duct-tape/memory.h
++++ b/duct-tape/internal-include/darlingserver/duct-tape/memory.h
+@@ -4,27 +4,35 @@
+ #include <stdint.h>
+ #include <mach/vm_types.h>
+ #include <os/refcnt.h>
+-#include <sys/tree.h>
++#include <sys/queue.h>
+ 
+ #include <darlingserver/duct-tape/locks.h>
+ 
+ struct dtape_task;
+ 
++/**
++ * Memory that more than one mapping can refer to: what XNU has VM objects for.
++ * Every reference is counted under the lock of the list of all descriptors.
++ */
+ typedef struct dtape_map_shared_descriptor {
+-	os_refcnt_t refcount;
++	LIST_ENTRY(dtape_map_shared_descriptor) link;
++	int refcount;
+ 	int memfd;
++	uint64_t device;
++	uint64_t inode;
+ 	uint64_t size;
+ } dtape_map_shared_descriptor_t;
+ 
++/**
++ * Keeps the descriptor of a mapping we made in a task for as long as the mapping is there.
++ */
+ typedef struct dtape_map_shared_entry {
+-	RB_ENTRY(dtape_map_shared_entry) link;
++	LIST_ENTRY(dtape_map_shared_entry) link;
+ 	uint64_t address;
+-	uint64_t size;
+-	uint64_t page_offset;
+ 	dtape_map_shared_descriptor_t* descriptor;
+ } dtape_map_shared_entry_t;
+ 
+-typedef RB_HEAD(dtape_map_shared_entry_head, dtape_map_shared_entry) dtape_map_shared_entry_head_t;
++typedef LIST_HEAD(dtape_map_shared_entry_head, dtape_map_shared_entry) dtape_map_shared_entry_head_t;
+ 
+ struct _vm_map {
+ 	uint32_t dtape_page_shift;
+@@ -32,6 +40,8 @@ struct _vm_map {
+ 	os_refcnt_t map_refcnt;
+ 	struct dtape_task* dtape_task;
+ 	dtape_map_shared_entry_head_t shared_entries;
++	size_t shared_entry_count;
++	size_t shared_entry_limit;
+ 	dtape_mutex_t shared_entry_lock;
+ };
+ 
+@@ -50,6 +60,7 @@ struct vm_map_copy {
+ 	union {
+ 		struct vm_map_header hdr;
+ 		vm_object_t object;
++		dtape_map_shared_descriptor_t* descriptor; // for VM_MAP_COPY_OBJECT
+ 		void* kdata;
+ 	} c_u;
+ 	char dtape_copy_data[];
+diff --git a/duct-tape/internal-include/darlingserver/duct-tape/stubs.h b/duct-tape/internal-include/darlingserver/duct-tape/stubs.h
+index 32ebd76..3d28799 100644
+--- a/duct-tape/internal-include/darlingserver/duct-tape/stubs.h
++++ b/duct-tape/internal-include/darlingserver/duct-tape/stubs.h
+@@ -17,4 +17,10 @@ void dtape_stub_log(const char* function_name, int safety, const char* subsectio
+ 		__builtin_unreachable(); \
+ 	}) \
+ 
++// for calls made by a task that we have no implementation for: the caller alone is told so
++#define dtape_stub_unsupported(...) ({ \
++		dtape_stub_log(__FUNCTION__, 2, "" __VA_ARGS__); \
++		return KERN_NOT_SUPPORTED; \
++	}) \
++
+ #endif // _DARLINGSERVER_DUCT_TAPE_STUBS_H_
+diff --git a/duct-tape/internal-include/darlingserver/duct-tape/thread.h b/duct-tape/internal-include/darlingserver/duct-tape/thread.h
+index 633d729..a7da20b 100644
+--- a/duct-tape/internal-include/darlingserver/duct-tape/thread.h
++++ b/duct-tape/internal-include/darlingserver/duct-tape/thread.h
+@@ -37,6 +37,14 @@ struct dtape_thread {
+ 	dtape_thread_user_state_t default_state;
+ 	bool processing_signal;
+ 
++	// in the order of the THREAD_*_POLICY flavors; zero is the default of each except `extended`
++	boolean_t fixed_priority;
++	thread_time_constraint_policy_data_t time_constraint; // period, computation and constraint are zero unless in use
++	integer_t importance;
++	integer_t affinity_tag;
++	integer_t latency_qos_tier;
++	integer_t throughput_qos_tier;
++
+ 	bool waiting_suspended;
+ 	dtape_mutex_t suspension_mutex;
+ 	dtape_condvar_t suspension_condvar;
+diff --git a/duct-tape/src/host.c b/duct-tape/src/host.c
+index a841dfd..4da6f53 100644
+--- a/duct-tape/src/host.c
++++ b/duct-tape/src/host.c
+@@ -149,13 +149,13 @@ kern_return_t host_info(host_t host, host_flavor_t flavor, host_info_t info, mac
+ 		};
+ 
+ 		case HOST_SCHED_INFO:
+-			dtape_stub_unsafe("HOST_SCHED_INFO");
++			dtape_stub_unsupported("HOST_SCHED_INFO");
+ 		case HOST_RESOURCE_SIZES:
+-			dtape_stub_unsafe("HOST_RESOURCE_SIZES");
++			dtape_stub_unsupported("HOST_RESOURCE_SIZES");
+ 		case HOST_CAN_HAS_DEBUGGER:
+-			dtape_stub_unsafe("HOST_CAN_HAS_DEBUGGER");
++			dtape_stub_unsupported("HOST_CAN_HAS_DEBUGGER");
+ 		case HOST_VM_PURGABLE:
+-			dtape_stub_unsafe("HOST_VM_PURGABLE");
++			dtape_stub_unsupported("HOST_VM_PURGABLE");
+ 
+ 		case HOST_MACH_MSG_TRAP:
+ 		case HOST_SEMAPHORE_TRAPS:
+@@ -168,27 +168,27 @@ kern_return_t host_info(host_t host, host_flavor_t flavor, host_info_t info, mac
+ };
+ 
+ kern_return_t host_default_memory_manager(host_priv_t host_priv, memory_object_default_t* default_manager, memory_object_cluster_size_t cluster_size) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t host_get_boot_info(host_priv_t host_priv, kernel_boot_info_t boot_info) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t host_get_UNDServer(host_priv_t host_priv, UNDServerRef* serverp) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t host_set_UNDServer(host_priv_t host_priv, UNDServerRef server) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t host_lockgroup_info(host_t host, lockgroup_info_array_t* lockgroup_infop, mach_msg_type_number_t* lockgroup_infoCntp) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t host_reboot(host_priv_t host_priv, int options) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t host_security_create_task_token(host_security_t host_security, task_t parent_task, security_token_t sec_token, audit_token_t audit_token, host_priv_t host_priv, ledger_port_array_t ledger_ports, mach_msg_type_number_t num_ledger_ports, boolean_t inherit_memory, task_t* child_task) {
+@@ -197,11 +197,11 @@ kern_return_t host_security_create_task_token(host_security_t host_security, tas
+ };
+ 
+ kern_return_t host_security_set_task_token(host_security_t host_security, task_t task, security_token_t sec_token, audit_token_t audit_token, host_priv_t host_priv) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t host_virtual_physical_table_info(host_t host, hash_info_bucket_array_t* infop, mach_msg_type_number_t* countp) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t host_statistics(host_t host, host_flavor_t flavor, host_info_t info, mach_msg_type_number_t* count) {
+@@ -225,7 +225,7 @@ kern_return_t host_statistics(host_t host, host_flavor_t flavor, host_info_t inf
+ 			return KERN_INVALID_ARGUMENT;
+ 
+ 		default:
+-			dtape_stub_unsafe();
++			dtape_stub_unsupported();
+ 	}
+ };
+ 
+diff --git a/duct-tape/src/memory.c b/duct-tape/src/memory.c
+index 3114947..c6b7796 100644
+--- a/duct-tape/src/memory.c
++++ b/duct-tape/src/memory.c
+@@ -52,8 +52,10 @@ int ftruncate(int fd, off_t length);
+ 
+ #define MFD_CLOEXEC 0x1
+ 
+-void dtape_memory_init(void) {
++static dtape_mutex_t shared_descriptors_lock;
+ 
++void dtape_memory_init(void) {
++	dtape_mutex_init(&shared_descriptors_lock);
+ };
+ 
+ static uint64_t dtape_byte_count_to_page_count_round_up(uint64_t byte_count) {
+@@ -64,19 +66,6 @@ static uint64_t dtape_byte_count_to_page_count_round_down(uint64_t byte_count) {
+ 	return byte_count / sysconf(_SC_PAGESIZE);
+ };
+ 
+-static int dtape_map_shared_entry_compare(dtape_map_shared_entry_t* first, dtape_map_shared_entry_t* second) {
+-	if (first->address < second->address) {
+-		return -1;
+-	} else if (first->address > second->address) {
+-		return 1;
+-	} else {
+-		return 0;
+-	}
+-};
+-
+-RB_PROTOTYPE_SC(static, dtape_map_shared_entry_head, dtape_map_shared_entry, link, dtape_map_shared_entry_compare);
+-RB_GENERATE(dtape_map_shared_entry_head, dtape_map_shared_entry, link, dtape_map_shared_entry_compare);
+-
+ vm_map_t dtape_vm_map_create(struct dtape_task* task) {
+ 	vm_map_t map = malloc(sizeof(struct _vm_map));
+ 	if (!map) {
+@@ -90,101 +79,295 @@ vm_map_t dtape_vm_map_create(struct dtape_task* task) {
+ 
+ 	map->dtape_task = task;
+ 
+-	RB_INIT(&map->shared_entries);
++	LIST_INIT(&map->shared_entries);
++	map->shared_entry_count = 0;
++	map->shared_entry_limit = 16;
+ 	dtape_mutex_init(&map->shared_entry_lock);
+ 
+ 	return map;
+ };
+ 
+-static dtape_map_shared_descriptor_t* dtape_map_shared_descriptor_create(int memfd, uint64_t size) {
++static LIST_HEAD(, dtape_map_shared_descriptor) shared_descriptors = LIST_HEAD_INITIALIZER(shared_descriptors);
++
++static bool dtape_map_shared_descriptor_backs(const dtape_map_shared_descriptor_t* desc, const dtape_memory_region_info_t* region) {
++	return region->shared && region->inode == desc->inode && region->device == desc->device;
++};
++
++/**
++ * Creates `size` bytes of zero-filled memory.
++ */
++static dtape_map_shared_descriptor_t* dtape_map_shared_descriptor_create(uint64_t size) {
+ 	dtape_map_shared_descriptor_t* desc = malloc(sizeof(dtape_map_shared_descriptor_t));
+ 	if (!desc) {
+ 		return NULL;
+ 	}
+ 
+-	os_ref_init(&desc->refcount, NULL);
+-
+-	desc->memfd = memfd;
++	desc->refcount = 1;
+ 	desc->size = size;
++	desc->memfd = memfd_create("darling-shared", MFD_CLOEXEC);
++	if (desc->memfd < 0) {
++		free(desc);
++		return NULL;
++	}
++	if (ftruncate(desc->memfd, size) < 0 || !dtape_hooks->file_identity(desc->memfd, &desc->device, &desc->inode)) {
++		close(desc->memfd);
++		free(desc);
++		return NULL;
++	}
++
++	dtape_mutex_lock(&shared_descriptors_lock);
++	LIST_INSERT_HEAD(&shared_descriptors, desc, link);
++	dtape_mutex_unlock(&shared_descriptors_lock);
+ 
+ 	return desc;
+ };
+ 
+-static void dtape_map_shared_descriptor_retain(dtape_map_shared_descriptor_t* desc) {
+-	os_ref_retain(&desc->refcount);
++static dtape_map_shared_descriptor_t* dtape_map_shared_descriptor_retain(dtape_map_shared_descriptor_t* desc) {
++	dtape_mutex_lock(&shared_descriptors_lock);
++	++desc->refcount;
++	dtape_mutex_unlock(&shared_descriptors_lock);
++	return desc;
+ };
+ 
+ static void dtape_map_shared_descriptor_release(dtape_map_shared_descriptor_t* desc) {
+-	if (os_ref_release(&desc->refcount) != 0) {
+-		return;
++	dtape_mutex_lock(&shared_descriptors_lock);
++	bool last = --desc->refcount == 0;
++	if (last) {
++		LIST_REMOVE(desc, link);
+ 	}
++	dtape_mutex_unlock(&shared_descriptors_lock);
+ 
+-	close(desc->memfd);
+-	free(desc);
++	if (last) {
++		close(desc->memfd);
++		free(desc);
++	}
+ };
+ 
+-static dtape_map_shared_entry_t* dtape_map_shared_entry_create(uint64_t address, uint64_t size, uint64_t page_offset, dtape_map_shared_descriptor_t* descriptor) {
+-	dtape_map_shared_entry_t* shared_entry = malloc(sizeof(dtape_map_shared_entry_t));
+-	if (!shared_entry) {
++/**
++ * Returns a reference to the descriptor that a region of a task is a mapping of, if there is one.
++ */
++static dtape_map_shared_descriptor_t* dtape_map_shared_descriptor_find(const dtape_memory_region_info_t* region) {
++	dtape_map_shared_descriptor_t* desc;
++
++	if (!region->shared) {
+ 		return NULL;
+ 	}
+ 
+-	shared_entry->address = address;
+-	shared_entry->size = size;
+-	shared_entry->page_offset = page_offset;
+-	shared_entry->descriptor = descriptor;
+-
+-	dtape_map_shared_descriptor_retain(descriptor);
++	dtape_mutex_lock(&shared_descriptors_lock);
++	LIST_FOREACH(desc, &shared_descriptors, link) {
++		if (dtape_map_shared_descriptor_backs(desc, region)) {
++			++desc->refcount;
++			break;
++		}
++	}
++	dtape_mutex_unlock(&shared_descriptors_lock);
+ 
+-	return shared_entry;
++	return desc;
+ };
+ 
+-static void dtape_map_shared_entry_destroy(dtape_map_shared_entry_t* shared_entry) {
+-	dtape_map_shared_descriptor_release(shared_entry->descriptor);
+-	free(shared_entry);
+-};
++/**
++ * Maps part of a descriptor into a task. `*address` is where to when `anywhere` is false, and is set to where it was mapped.
++ */
++static kern_return_t dtape_map_shared(vm_map_t map, mach_vm_offset_t* address, uint64_t size, uint64_t mask, bool anywhere, bool overwrite, dtape_map_shared_descriptor_t* desc, uint64_t offset, int prot) {
++	const uint64_t page_size = sysconf(_SC_PAGESIZE);
++	dtape_memory_flags_t flags = dtape_memory_flag_none;
++	uintptr_t hint = 0;
++	uintptr_t room = 0;
++
++	dtape_map_shared_entry_t* entry = malloc(sizeof(dtape_map_shared_entry_t));
++	if (!entry) {
++		return KERN_RESOURCE_SHORTAGE;
++	}
+ 
+-static void dtape_map_insert_shared_entry_locked(dtape_map_t* map, dtape_map_shared_entry_t* shared_entry) {
+-	RB_INSERT(dtape_map_shared_entry_head, &map->shared_entries, shared_entry);
+-};
++	if (!anywhere) {
++		hint = *address;
++		flags = dtape_memory_flag_fixed | (overwrite ? dtape_memory_flag_overwrite : 0);
++	} else if (mask >= page_size) {
++		// make room for any alignment, then map over the aligned part of it and give back the rest
++		room = dtape_hooks->task_allocate_pages(map->dtape_task->context, (size + mask + 1) / page_size, 0, 0, 0);
++		if (!room) {
++			free(entry);
++			return KERN_NO_SPACE;
++		}
++		hint = (room + mask) & ~mask;
++		flags = dtape_memory_flag_fixed | dtape_memory_flag_overwrite;
++	}
++
++	uintptr_t mapped = dtape_hooks->task_map_file(map->dtape_task->context, desc->memfd, size / page_size, prot, hint, offset / page_size, flags);
++
++	if (room) {
++		uintptr_t end = room + size + mask + 1;
++		if (!mapped) {
++			dtape_hooks->task_free_pages(map->dtape_task->context, room, (end - room) / page_size);
++		} else {
++			if (mapped > room) {
++				dtape_hooks->task_free_pages(map->dtape_task->context, room, (mapped - room) / page_size);
++			}
++			if (end > mapped + size) {
++				dtape_hooks->task_free_pages(map->dtape_task->context, mapped + size, (end - mapped - size) / page_size);
++			}
++		}
++	}
++
++	if (!mapped) {
++		free(entry);
++		return KERN_NO_SPACE;
++	}
++
++	entry->address = mapped;
++	entry->descriptor = dtape_map_shared_descriptor_retain(desc);
++
++	dtape_map_shared_entry_head_t unmapped = LIST_HEAD_INITIALIZER(unmapped);
++	dtape_map_shared_entry_t* other;
++	dtape_map_shared_entry_t* next;
+ 
+-static void dtape_map_insert_shared_entry(dtape_map_t* map, dtape_map_shared_entry_t* shared_entry) {
+ 	dtape_mutex_lock(&map->shared_entry_lock);
+-	dtape_map_insert_shared_entry_locked(map, shared_entry);
++	if (map->shared_entry_count >= map->shared_entry_limit) {
++		// tasks don't tell us when they unmap memory
++		LIST_FOREACH_SAFE(other, &map->shared_entries, link, next) {
++			dtape_memory_region_info_t region;
++			if (!dtape_hooks->task_get_memory_region_info(map->dtape_task->context, other->address, &region) || !dtape_map_shared_descriptor_backs(other->descriptor, &region)) {
++				LIST_REMOVE(other, link);
++				LIST_INSERT_HEAD(&unmapped, other, link);
++				--map->shared_entry_count;
++			}
++		}
++		map->shared_entry_limit = MAX(16, 2 * map->shared_entry_count);
++	}
++	LIST_INSERT_HEAD(&map->shared_entries, entry, link);
++	++map->shared_entry_count;
+ 	dtape_mutex_unlock(&map->shared_entry_lock);
++
++	LIST_FOREACH_SAFE(other, &unmapped, link, next) {
++		dtape_map_shared_descriptor_release(other->descriptor);
++		free(other);
++	}
++
++	*address = mapped;
++	return KERN_SUCCESS;
++};
++
++static int dtape_linux_protection(vm_prot_t protection) {
++	return ((protection & VM_PROT_READ) ? PROT_READ : 0) | ((protection & VM_PROT_WRITE) ? PROT_WRITE : 0) | ((protection & VM_PROT_EXECUTE) ? PROT_EXEC : 0);
+ };
+ 
+ /**
+- * Returns entries in-order.
+- * If the number of entries returned is equal to the space provided and the address of the last entry returned still falls
+- * within the target region, there may be additional entries intersecting the region. You can call this function again with
+- * the address just after the last entry to continue searching.
++ * Why a task's memory couldn't be accessed.
+  */
+-static size_t dtape_map_find_shared_entries_locked(dtape_map_t* map, uint64_t address, uint64_t size, dtape_map_shared_entry_t** out_entries, size_t entry_count) {
+-	dtape_map_shared_entry_t* entry;
+-	size_t count = 0;
++static kern_return_t dtape_map_access_error(vm_map_t map, uintptr_t address, uint64_t length, dtape_memory_protection_t needed) {
++	const uintptr_t end = address + length;
++	dtape_memory_region_info_t region;
++
++	while (address < end) {
++		if (!dtape_hooks->task_get_memory_region_info(map->dtape_task->context, address, &region)) {
++			return KERN_INVALID_ADDRESS;
++		}
++		if (!(region.protection & needed)) {
++			return KERN_PROTECTION_FAILURE;
++		}
++		address = region.start_address + region.page_count * sysconf(_SC_PAGESIZE);
++	}
++
++	return KERN_FAILURE;
++};
+ 
+-	if (entry_count == 0) {
+-		return count;
++/**
++ * Finds or creates the descriptor behind the page-aligned range of a task. Everything in the range must either be a mapping of one
++ * descriptor already or not be shared. When `partial`, `*size` is cut to the part at the start of the range that this holds for.
++ */
++static kern_return_t dtape_map_share(vm_map_t map, uint64_t start, uint64_t* size, bool partial, dtape_map_shared_descriptor_t** out_desc, uint64_t* out_offset, vm_prot_t* out_protection) {
++	const uint64_t page_size = sysconf(_SC_PAGESIZE);
++	dtape_map_shared_descriptor_t* desc = NULL;
++	dtape_memory_region_info_t region;
++	uint64_t end = start + *size;
++	uint64_t at;
++	kern_return_t kr = KERN_SUCCESS;
++
++	if (!dtape_hooks->task_get_memory_region_info(map->dtape_task->context, start, &region)) {
++		return KERN_INVALID_ADDRESS;
+ 	}
+ 
+-	RB_FOREACH(entry, dtape_map_shared_entry_head, &map->shared_entries) {
+-		if (entry->address + entry->size < address || entry->address > address + size) {
+-			continue;
++	*out_protection = region.protection; // they have the same bits
++	*out_offset = 0;
++
++	if (region.shared) {
++		desc = dtape_map_shared_descriptor_find(&region);
++		if (!desc) {
++			// ponytail: memory that the task itself mapped as shared; could be opened through /proc/<pid>/map_files
++			return KERN_NOT_SUPPORTED;
+ 		}
++		*out_offset = region.map_offset + (start - region.start_address);
+ 
+-		out_entries[count++] = entry;
++		for (at = region.start_address + region.page_count * page_size; at < end; at = region.start_address + region.page_count * page_size) {
++			if (!dtape_hooks->task_get_memory_region_info(map->dtape_task->context, at, &region) || !dtape_map_shared_descriptor_backs(desc, &region) || region.map_offset != *out_offset + (at - start)) {
++				break;
++			}
++		}
++	} else {
++		at = start;
++		while (at < end && dtape_hooks->task_get_memory_region_info(map->dtape_task->context, at, &region) && !region.shared) {
++			at = region.start_address + region.page_count * page_size;
++		}
++	}
++
++	if (at < end) {
++		if (!partial) {
++			if (desc) {
++				dtape_map_shared_descriptor_release(desc);
++			}
++			return KERN_NOT_SUPPORTED;
++		}
++		end = at;
++		*size = end - start;
++	}
+ 
+-		if (count == entry_count) {
++	if (desc) {
++		*out_desc = desc;
++		return KERN_SUCCESS;
++	}
++
++	desc = dtape_map_shared_descriptor_create(*size);
++	if (!desc) {
++		return KERN_RESOURCE_SHORTAGE;
++	}
++
++	void* contents = mmap(NULL, *size, PROT_READ | PROT_WRITE, MAP_SHARED, desc->memfd, 0);
++	if (contents == MAP_FAILED) {
++		dtape_map_shared_descriptor_release(desc);
++		return KERN_RESOURCE_SHORTAGE;
++	}
++
++	// FIXME: there's a race here between us reading the memory from the source process into the memfd and
++	//        when we actually replace the mapping in the source process with our shared version.
++	//        in that short window, other threads in the source process may be modifying the region
++	//        and any changes they make during that time will be lost when we replace it with our shared version.
++	//
++	//        even if we refactor this code to perform the memfd creation and setup within the source process,
++	//        there would still be a race since we can't actually prevent other threads from accessing that memory.
++
++	kr = copyinmap(map, start, contents, *size);
++	munmap(contents, *size);
++
++	// every part of the range keeps its own protection
++	for (at = start; kr == KERN_SUCCESS && at < end;) {
++		if (!dtape_hooks->task_get_memory_region_info(map->dtape_task->context, at, &region)) {
++			kr = KERN_INVALID_ADDRESS;
+ 			break;
+ 		}
++		mach_vm_offset_t address = at;
++		uint64_t part = MIN(end, region.start_address + region.page_count * page_size) - at;
++		kr = dtape_map_shared(map, &address, part, 0, false, true, desc, at - start, dtape_linux_protection(region.protection));
++		at += part;
+ 	}
+ 
+-	return count;
+-};
++	if (kr != KERN_SUCCESS) {
++		dtape_map_shared_descriptor_release(desc);
++		return kr;
++	}
+ 
+-// TODO: we should have the process inform us when it unmaps a shared entry that we remapped;
+-//       right now, we only close the memfd when the process dies (so the memory is potentially in-use needlessly).
++	*out_desc = desc;
++	return KERN_SUCCESS;
++};
+ 
+ void dtape_vm_map_destroy(vm_map_t map) {
+ 	if (os_ref_release(&map->map_refcnt) != 0) {
+@@ -194,12 +377,10 @@ void dtape_vm_map_destroy(vm_map_t map) {
+ 	dtape_map_shared_entry_t* entry;
+ 	dtape_map_shared_entry_t* tmp;
+ 
+-	dtape_mutex_lock(&map->shared_entry_lock);
+-	RB_FOREACH_SAFE(entry, dtape_map_shared_entry_head, &map->shared_entries, tmp) {
+-		RB_REMOVE(dtape_map_shared_entry_head, &map->shared_entries, entry);
+-		dtape_map_shared_entry_destroy(entry);
++	LIST_FOREACH_SAFE(entry, &map->shared_entries, link, tmp) {
++		dtape_map_shared_descriptor_release(entry->descriptor);
++		free(entry);
+ 	}
+-	dtape_mutex_unlock(&map->shared_entry_lock);
+ 
+ 	free(map);
+ };
+@@ -291,13 +472,13 @@ const char* zone_name(zone_t zone) {
+ };
+ 
+ void* zalloc_permanent(vm_size_t size, vm_offset_t align_mask) {
+-	size_t power_of_2 = (sizeof(long long) * 8) - __builtin_clzll(align_mask);
+-	void* memory = aligned_alloc(1 << power_of_2, size);
++	size_t alignment = align_mask + 1;
++	void* memory = aligned_alloc(alignment, (size + align_mask) & ~align_mask);
+ 	if (!memory) {
+ 		return memory;
+ 	}
+ 
+-	memset(memory, 0, sizeof(size));
++	memset(memory, 0, size);
+ 	return memory;
+ };
+ 
+@@ -316,7 +497,7 @@ kern_return_t kernel_memory_allocate(vm_map_t map, vm_offset_t* addrp, vm_size_t
+ };
+ 
+ kern_return_t vm_deallocate(vm_map_t map, vm_offset_t start, vm_size_t size) {
+-	return munmap((void*)start, size) == 0;
++	return munmap((void*)start, size) == 0 ? KERN_SUCCESS : KERN_FAILURE;
+ };
+ 
+ kern_return_t vm_allocate_kernel(vm_map_t map, vm_offset_t* addr, vm_size_t size, int flags, vm_tag_t tag) {
+@@ -341,7 +522,7 @@ kern_return_t copyoutmap(vm_map_t map, void* fromdata, vm_map_address_t toaddr,
+ 		memmove((void*)toaddr, fromdata, length);
+ 		return KERN_SUCCESS;
+ 	} else {
+-		return dtape_hooks->task_write_memory(map->dtape_task->context, toaddr, fromdata, length) ? KERN_SUCCESS : KERN_FAILURE;
++		return dtape_hooks->task_write_memory(map->dtape_task->context, toaddr, fromdata, length) ? KERN_SUCCESS : dtape_map_access_error(map, toaddr, length, dtape_memory_protection_write);
+ 	}
+ };
+ 
+@@ -350,7 +531,7 @@ kern_return_t copyinmap(vm_map_t map, vm_map_offset_t fromaddr, void* todata, vm
+ 		memmove(todata, (const void*)fromaddr, length);
+ 		return KERN_SUCCESS;
+ 	} else {
+-		return dtape_hooks->task_read_memory(map->dtape_task->context, fromaddr, todata, length) ? KERN_SUCCESS : KERN_FAILURE;
++		return dtape_hooks->task_read_memory(map->dtape_task->context, fromaddr, todata, length) ? KERN_SUCCESS : dtape_map_access_error(map, fromaddr, length, dtape_memory_protection_read);
+ 	}
+ };
+ 
+@@ -386,6 +567,9 @@ void vm_map_copy_discard(vm_map_copy_t copy) {
+ 	if (copy == VM_MAP_COPY_NULL) {
+ 		return;
+ 	}
++	if (copy->type == VM_MAP_COPY_OBJECT) {
++		dtape_map_shared_descriptor_release(copy->c_u.descriptor);
++	}
+ 	free(copy);
+ };
+ 
+@@ -440,9 +624,7 @@ static kern_return_t vm_map_copyout_kernel_buffer(vm_map_t map, vm_map_address_t
+ 		}
+ 	}
+ 
+-	if (copyoutmap(map, copy->cpy_kdata, *addr, (vm_size_t)copy_size)) {
+-		kr = KERN_INVALID_ADDRESS;
+-	}
++	kr = copyoutmap(map, copy->cpy_kdata, *addr, (vm_size_t)copy_size);
+ 
+ 	if (kr != KERN_SUCCESS) {
+ 		if (!overwrite) {
+@@ -526,32 +708,182 @@ kern_return_t mach_vm_allocate_kernel(vm_map_t map, mach_vm_offset_t* addr, mach
+ 	}
+ };
+ 
+-kern_return_t _mach_make_memory_entry(vm_map_t target_map, memory_object_size_t* size, memory_object_offset_t offset, vm_prot_t permission, ipc_port_t* object_handle, ipc_port_t parent_entry) {
+-	dtape_stub_unsafe();
++/**
++ * Creates a memory entry that owns the reference to the descriptor it is given.
++ */
++static kern_return_t dtape_memory_entry_create(dtape_map_shared_descriptor_t* desc, uint64_t offset, uint64_t size, uint64_t data_offset, vm_prot_t protection, bool is_copy, ipc_port_t* object_handle) {
++	vm_named_entry_t entry = calloc(1, sizeof(*entry));
++	vm_map_copy_t backing = calloc(1, sizeof(*backing));
++
++	if (!entry || !backing) {
++		free(entry);
++		free(backing);
++		dtape_map_shared_descriptor_release(desc);
++		return KERN_RESOURCE_SHORTAGE;
++	}
++
++	backing->type = VM_MAP_COPY_OBJECT;
++	backing->size = size;
++	backing->offset = offset;
++	backing->c_u.descriptor = desc;
++
++	named_entry_lock_init(entry);
++	entry->backing.copy = backing;
++	entry->offset = offset;
++	entry->size = size;
++	entry->data_offset = data_offset;
++	entry->protection = protection;
++	entry->ref_count = 1;
++	entry->internal = TRUE;
++	entry->is_object = !is_copy;
++	entry->is_copy = is_copy;
++
++	*object_handle = ipc_kobject_alloc_port((ipc_kobject_t)entry, IKOT_NAMED_ENTRY, IPC_KOBJECT_ALLOC_MAKE_SEND | IPC_KOBJECT_ALLOC_NSREQUEST);
++	return KERN_SUCCESS;
++};
++
++static vm_named_entry_t dtape_port_to_memory_entry(ipc_port_t port) {
++	return (IP_VALID(port) && ip_kotype(port) == IKOT_NAMED_ENTRY) ? (vm_named_entry_t)ip_get_kobject(port) : NULL;
++};
++
++/**
++ * Reduces `*wanted` to what is allowed when it's a mask, and fails when it asks for more than that otherwise.
++ */
++static kern_return_t dtape_restrict_protection(vm_prot_t* wanted, vm_prot_t allowed, bool is_mask) {
++	if (is_mask) {
++		*wanted &= allowed;
++	}
++	return ((*wanted & ~allowed) || (is_mask && *wanted == VM_PROT_NONE)) ? KERN_PROTECTION_FAILURE : KERN_SUCCESS;
++};
++
++kern_return_t _mach_make_memory_entry(vm_map_t target_map, memory_object_size_t* size, memory_object_offset_t offset, vm_prot_t permission, ipc_port_t* object_handle, ipc_port_t parent_handle) {
++	const uint64_t page_mask = sysconf(_SC_PAGESIZE) - 1;
++	const bool is_mask = permission & VM_PROT_IS_MASK;
++	vm_prot_t protection = permission & VM_PROT_ALL;
++	vm_named_entry_t parent = dtape_port_to_memory_entry(parent_handle);
++	dtape_map_shared_descriptor_t* desc = NULL;
++	uint64_t desc_offset = 0;
++	uint64_t data_offset = 0;
++	vm_prot_t allowed;
++	kern_return_t kr;
++
++	*object_handle = IP_NULL;
++
++	if (permission & MAP_MEM_FLAGS_MASK & ~MAP_MEM_FLAGS_USER) {
++		return KERN_INVALID_VALUE;
++	}
++	if (offset + *size < offset || offset + *size + page_mask < offset) {
++		return KERN_INVALID_ARGUMENT;
++	}
++	if (IP_VALID(parent_handle) && !parent) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	if (permission & MAP_MEM_ONLY) {
++		// only changes how the memory of the parent is cached, which is always coherently here
++		return parent ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
++	}
++
++	if (permission & (MAP_MEM_USE_DATA_ADDR | MAP_MEM_4K_DATA_ADDR)) {
++		data_offset = offset & page_mask;
++	}
++
++	const uint64_t start = offset & ~page_mask;
++	uint64_t length = ((offset + *size + page_mask) & ~page_mask) - start;
++
++	if (length == 0) {
++		return (permission & MAP_MEM_NAMED_CREATE) ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
++	}
++
++	if (permission & MAP_MEM_NAMED_CREATE) {
++		data_offset = 0;
++		length = (*size + page_mask) & ~page_mask;
++		desc = dtape_map_shared_descriptor_create(length);
++		if (!desc) {
++			return KERN_RESOURCE_SHORTAGE;
++		}
++	} else if (parent && !(permission & MAP_MEM_NAMED_REUSE)) {
++		if (start + length > parent->size) {
++			return KERN_INVALID_ARGUMENT;
++		}
++		kr = dtape_restrict_protection(&protection, parent->protection, is_mask);
++		if (kr != KERN_SUCCESS) {
++			return kr;
++		}
++		desc = dtape_map_shared_descriptor_retain(parent->backing.copy->c_u.descriptor);
++		desc_offset = parent->offset + start;
++	} else if (target_map == VM_MAP_NULL) {
++		return KERN_INVALID_TASK;
++	} else if (permission & MAP_MEM_VM_COPY) {
++		desc = dtape_map_shared_descriptor_create(length);
++		if (!desc) {
++			return KERN_RESOURCE_SHORTAGE;
++		}
++		void* contents = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, desc->memfd, 0);
++		if (contents == MAP_FAILED) {
++			kr = KERN_RESOURCE_SHORTAGE;
++		} else {
++			kr = copyinmap(target_map, start, contents, length);
++			munmap(contents, length);
++		}
++		if (kr != KERN_SUCCESS) {
++			dtape_map_shared_descriptor_release(desc);
++			return kr;
++		}
++	} else {
++		dtape_memory_region_info_t region;
++		if (!dtape_hooks->task_get_memory_region_info(target_map->dtape_task->context, start, &region)) {
++			return KERN_INVALID_ADDRESS;
++		}
++		kr = dtape_restrict_protection(&protection, region.protection, is_mask);
++		if (kr == KERN_SUCCESS) {
++			kr = dtape_map_share(target_map, start, &length, true, &desc, &desc_offset, &allowed);
++		}
++		if (kr != KERN_SUCCESS) {
++			return kr;
++		}
++	}
++
++	*size = length - data_offset;
++	return dtape_memory_entry_create(desc, desc_offset, length, data_offset, protection, permission & MAP_MEM_VM_COPY, object_handle);
+ };
+ 
+ kern_return_t mach_memory_entry_access_tracking(ipc_port_t entry_port, int* access_tracking, uint32_t* access_tracking_reads, uint32_t* access_tracking_writes) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_memory_entry_ownership(ipc_port_t entry_port, task_t owner, int ledger_tag, int ledger_flags) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
++};
++
++// Memory is never purged, so what was volatile is always found intact.
++static kern_return_t dtape_purgable_control(vm_purgable_t control, int* state) {
++	switch (control) {
++		case VM_PURGABLE_SET_STATE:
++		case VM_PURGABLE_GET_STATE:
++			*state = VM_PURGABLE_NONVOLATILE;
++			return KERN_SUCCESS;
++		case VM_PURGABLE_PURGE_ALL:
++			return KERN_SUCCESS;
++		default:
++			return KERN_INVALID_ARGUMENT;
++	}
+ };
+ 
+ kern_return_t mach_memory_entry_purgable_control(ipc_port_t entry_port, vm_purgable_t control, int* state) {
+-	dtape_stub_unsafe();
++	return dtape_purgable_control(control, state);
+ };
+ 
+ kern_return_t mach_memory_info(host_priv_t host, mach_zone_name_array_t* namesp, mach_msg_type_number_t* namesCntp, mach_zone_info_array_t* infop, mach_msg_type_number_t* infoCntp, mach_memory_info_array_t* memoryInfop, mach_msg_type_number_t* memoryInfoCntp) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_memory_object_memory_entry(host_t host, boolean_t internal, vm_size_t size, vm_prot_t permission, memory_object_t pager, ipc_port_t* entry_handle) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_memory_object_memory_entry_64(host_t host, boolean_t internal, vm_object_offset_t size, vm_prot_t permission, memory_object_t pager, ipc_port_t* entry_handle) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ void pmap_require(pmap_t pmap) {
+@@ -559,19 +891,19 @@ void pmap_require(pmap_t pmap) {
+ };
+ 
+ kern_return_t vm_allocate_cpm(host_priv_t host_priv, vm_map_t map, vm_address_t* addr, vm_size_t size, int flags) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t vm32_mapped_pages_info(vm_map_t map, page_address_array_t* pages, mach_msg_type_number_t* pages_count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t vm32_region_info(vm_map_t map, vm32_offset_t address, vm_info_region_t* regionp, vm_info_object_array_t* objectsp, mach_msg_type_number_t* objectsCntp) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t vm32_region_info_64(vm_map_t map, vm32_offset_t address, vm_info_region_64_t* regionp, vm_info_object_array_t* objectsp, mach_msg_type_number_t* objectsCntp) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ memory_object_t convert_port_to_memory_object(mach_port_t port) {
+@@ -579,20 +911,92 @@ memory_object_t convert_port_to_memory_object(mach_port_t port) {
+ };
+ 
+ kern_return_t mach_vm_behavior_set(vm_map_t map, mach_vm_offset_t start, mach_vm_size_t size, vm_behavior_t new_behavior) {
+-	dtape_stub_unsafe();
++	// advice about future use, which may be ignored
++	return new_behavior >= VM_BEHAVIOR_DEFAULT && new_behavior <= VM_BEHAVIOR_PAGEOUT ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
+ };
+ 
+ kern_return_t mach_vm_inherit(vm_map_t map, mach_vm_offset_t start, mach_vm_size_t size, vm_inherit_t new_inheritance) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_vm_machine_attribute(vm_map_t map, mach_vm_address_t addr, mach_vm_size_t size, vm_machine_attribute_t attribute, vm_machine_attribute_val_t* value) {
+-	dtape_stub_unsafe();
++	// caches are coherent on x86 for all that can be asked for here
++	return attribute == MATTR_CACHE ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
+ };
+ 
+ kern_return_t mach_vm_map_external(vm_map_t target_map, mach_vm_offset_t* address, mach_vm_size_t initial_size, mach_vm_offset_t mask, int flags, ipc_port_t port, vm_object_offset_t offset, boolean_t copy, vm_prot_t cur_protection, vm_prot_t max_protection, vm_inherit_t inheritance) {
+-	dtape_stub_safe();
+-	return KERN_SUCCESS;
++	const uint64_t page_mask = sysconf(_SC_PAGESIZE) - 1;
++	const uint64_t size = (initial_size + page_mask) & ~page_mask;
++	const bool anywhere = flags & VM_FLAGS_ANYWHERE;
++	vm_named_entry_t entry = dtape_port_to_memory_entry(port);
++	dtape_map_shared_descriptor_t* desc = NULL;
++	uint64_t desc_offset = 0;
++	kern_return_t kr;
++
++	if (target_map == VM_MAP_NULL || size == 0 || size < initial_size || (cur_protection & ~VM_PROT_ALL) || (max_protection & ~VM_PROT_ALL) || (cur_protection & ~max_protection) || inheritance > VM_INHERIT_LAST_VALID) {
++		return KERN_INVALID_ARGUMENT;
++	}
++	if (!anywhere) {
++		*address &= ~page_mask;
++		if (*address & mask) {
++			return KERN_NO_SPACE;
++		}
++	}
++
++	if (entry) {
++		offset += entry->data_offset;
++		uint64_t start = offset & ~page_mask;
++		if (start > entry->size || size > entry->size - start) {
++			return KERN_INVALID_ARGUMENT;
++		}
++		if ((copy ? VM_PROT_READ : cur_protection) & ~entry->protection) {
++			return KERN_INVALID_RIGHT;
++		}
++		desc_offset = entry->offset + start;
++		// a mapping of a copy never shows in the entry it was made from
++		copy = copy || entry->is_copy;
++		if (!copy) {
++			desc = dtape_map_shared_descriptor_retain(entry->backing.copy->c_u.descriptor);
++		}
++	} else if (IP_VALID(port)) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	if (!desc) {
++		// anonymous memory and copies start out as ours, as only descriptors can be mapped at any alignment and place
++		desc = dtape_map_shared_descriptor_create(size);
++		if (!desc) {
++			return KERN_RESOURCE_SHORTAGE;
++		}
++		if (entry) {
++			void* from = mmap(NULL, size, PROT_READ, MAP_SHARED, entry->backing.copy->c_u.descriptor->memfd, desc_offset);
++			void* to = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, desc->memfd, 0);
++			kr = (from == MAP_FAILED || to == MAP_FAILED) ? KERN_RESOURCE_SHORTAGE : KERN_SUCCESS;
++			if (kr == KERN_SUCCESS) {
++				memcpy(to, from, size);
++			}
++			if (from != MAP_FAILED) {
++				munmap(from, size);
++			}
++			if (to != MAP_FAILED) {
++				munmap(to, size);
++			}
++			if (kr != KERN_SUCCESS) {
++				dtape_map_shared_descriptor_release(desc);
++				return kr;
++			}
++		}
++		desc_offset = 0;
++	}
++
++	kr = dtape_map_shared(target_map, address, size, mask, anywhere, flags & VM_FLAGS_OVERWRITE, desc, desc_offset, dtape_linux_protection(cur_protection));
++	dtape_map_shared_descriptor_release(desc);
++
++	if (kr == KERN_SUCCESS && (flags & VM_FLAGS_RETURN_DATA_ADDR)) {
++		*address += offset & page_mask;
++	}
++
++	return kr;
+ };
+ 
+ kern_return_t mach_vm_msync(vm_map_t map, mach_vm_offset_t address, mach_vm_size_t size, vm_sync_t sync_flags) {
+@@ -620,15 +1024,15 @@ kern_return_t mach_vm_msync(vm_map_t map, mach_vm_offset_t address, mach_vm_size
+ };
+ 
+ kern_return_t mach_vm_page_info(vm_map_t map, mach_vm_address_t address, vm_page_info_flavor_t flavor, vm_page_info_t info, mach_msg_type_number_t* count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_vm_page_query(vm_map_t map, mach_vm_offset_t offset, int* disposition, int* ref_count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_vm_page_range_query(vm_map_t map, mach_vm_offset_t address, mach_vm_size_t size, mach_vm_address_t dispositions_addr, mach_vm_size_t* dispositions_count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_vm_protect(vm_map_t map, mach_vm_offset_t start, mach_vm_size_t size, boolean_t set_maximum, vm_prot_t new_protection) {
+@@ -658,11 +1062,11 @@ kern_return_t mach_vm_protect(vm_map_t map, mach_vm_offset_t start, mach_vm_size
+ };
+ 
+ kern_return_t mach_vm_purgable_control(vm_map_t map, mach_vm_offset_t address, vm_purgable_t control, int* state) {
+-	dtape_stub_unsafe();
++	return dtape_purgable_control(control, state);
+ };
+ 
+ kern_return_t mach_vm_read_list(vm_map_t map, mach_vm_read_entry_t data_list, natural_t count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_vm_region(vm_map_t map, mach_vm_offset_t* address, mach_vm_size_t* size, vm_region_flavor_t flavor, vm_region_info_t info, mach_msg_type_number_t* count, mach_port_t* object_name) {
+@@ -756,7 +1160,7 @@ region_info_out:
+ 			return kr;
+ 		};
+ 		default:
+-			dtape_stub_unsafe("Unimplemented flavor");
++			dtape_stub_unsupported("Unimplemented flavor");
+ 	}
+ };
+ 
+@@ -817,158 +1221,30 @@ out:
+ };
+ 
+ static kern_return_t mach_vm_remap_external_shared(vm_map_t target_map, mach_vm_offset_t* address, mach_vm_size_t size, mach_vm_offset_t mask, int flags, vm_map_t src_map, mach_vm_offset_t memory_address, vm_prot_t* cur_protection, vm_prot_t* max_protection, vm_inherit_t inheritance) {
+-	kern_return_t kr = KERN_SUCCESS;
+-	int memfd = -1;
+-	void* mapped_addr = NULL;
+-	dtape_memory_region_info_t region_info;
+-	int prot = 0;
+-	vm_map_address_t target_addr = 0;
+-	vm_prot_t vm_prot = VM_PROT_NONE;
+-	dtape_map_shared_descriptor_t* descriptor = NULL;
+-	dtape_map_shared_entry_t* src_shared_entry = NULL;
+-	dtape_map_shared_entry_t* target_shared_entry = NULL;
+-	dtape_map_shared_entry_t* src_existing_entries[8];
+-	size_t src_existing_entry_count = 0;
+-
+-	uintptr_t end_memaddr = mach_vm_round_page(memory_address + size);
+-	uintptr_t start_memaddr = mach_vm_trunc_page(memory_address);
+-	size_t map_size = end_memaddr - start_memaddr;
++	dtape_map_shared_descriptor_t* desc;
++	uint64_t offset;
+ 
+-	if (!dtape_hooks->task_get_memory_region_info(src_map->dtape_task->context, memory_address, &region_info)) {
+-		kr = KERN_FAILURE;
+-		goto out;
+-	}
+-
+-	if (region_info.protection & dtape_memory_protection_read) {
+-		prot |= PROT_READ;
+-		vm_prot |= VM_PROT_READ;
+-	}
+-	if (region_info.protection & dtape_memory_protection_write) {
+-		prot |= PROT_WRITE;
+-		vm_prot |= VM_PROT_WRITE;
+-	}
+-	if (region_info.protection & dtape_memory_protection_execute) {
+-		prot |= PROT_EXEC;
+-		vm_prot |= VM_PROT_EXECUTE;
+-	}
+-
+-	dtape_mutex_lock(&src_map->shared_entry_lock);
+-
+-	src_existing_entry_count = dtape_map_find_shared_entries_locked(src_map, start_memaddr, map_size, src_existing_entries, sizeof(src_existing_entries) / sizeof(*src_existing_entries));
+-
+-	if (src_existing_entry_count == 1 && src_existing_entries[0]->address == start_memaddr && src_existing_entries[0]->size >= map_size) {
+-		// special case for what LLDB does with dyld info
+-		dtape_map_shared_descriptor_retain(src_existing_entries[0]->descriptor);
+-		descriptor = src_existing_entries[0]->descriptor;
+-		dtape_mutex_unlock(&src_map->shared_entry_lock);
+-		goto src_setup_done;
+-	} else if (src_existing_entry_count != 0) {
+-		// TODO: handle this case gracefully
+-		dtape_stub_unsafe("Cannot complexly remap existing shared regions yet");
+-	}
+-
+-	dtape_mutex_unlock(&src_map->shared_entry_lock);
+-
+-	memfd = memfd_create("darling-remapped", MFD_CLOEXEC);
+-	if (memfd < 0) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
+-
+-	if (ftruncate(memfd, map_size) < 0) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
+-
+-	mapped_addr = mmap(NULL, map_size, PROT_READ | PROT_WRITE, MAP_SHARED, memfd, 0);
+-	if (mapped_addr == MAP_FAILED) {
+-		mapped_addr = NULL;
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
+-
+-	descriptor = dtape_map_shared_descriptor_create(memfd, map_size);
+-	if (!descriptor) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
+-	memfd = -1; // the descriptor now owns the memfd
+-
+-	// FIXME: there's a race here between us reading the memory from the source process into the memfd and
+-	//        when we actually replace the mapping in the source process with our shared version.
+-	//        in that short window, other threads in the source process may be modifying the region
+-	//        and any changes they make during that time will be lost when we replace it with our shared version.
+-	//
+-	//        even if we refactor this code to perform the memfd creation and setup within the source process,
+-	//        there would still be a race since we can't actually prevent other threads from accessing that memory.
++	uintptr_t start_memaddr = mach_vm_trunc_page(memory_address);
++	uint64_t map_size = mach_vm_round_page(memory_address + size) - start_memaddr;
+ 
+-	kr = copyinmap(src_map, start_memaddr, mapped_addr, map_size);
++	kern_return_t kr = dtape_map_share(src_map, start_memaddr, &map_size, false, &desc, &offset, cur_protection);
+ 	if (kr != KERN_SUCCESS) {
+-		goto out;
+-	}
+-
+-	if (dtape_hooks->task_map_file(src_map->dtape_task->context, descriptor->memfd, dtape_byte_count_to_page_count_round_up(map_size), prot, start_memaddr, 0, dtape_memory_flag_fixed | dtape_memory_flag_overwrite) != start_memaddr) {
+-		kr = KERN_FAILURE;
+-		goto out;
+-	}
+-
+-	src_shared_entry = dtape_map_shared_entry_create(start_memaddr, map_size, 0, descriptor);
+-	if (!src_shared_entry) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
+-	}
+-
+-	dtape_map_insert_shared_entry(src_map, src_shared_entry);
+-	src_shared_entry = NULL; // the map now owns the shared entry
+-
+-src_setup_done:
+-	target_addr = dtape_hooks->task_map_file(target_map->dtape_task->context, descriptor->memfd, dtape_byte_count_to_page_count_round_up(map_size), prot, 0, 0, dtape_memory_flag_none);
+-	if (!target_addr) {
+-		kr = KERN_FAILURE;
+-		goto out;
++		return kr;
+ 	}
+ 
+-	target_shared_entry = dtape_map_shared_entry_create(target_addr, map_size, 0, descriptor);
+-	if (!target_shared_entry) {
+-		kr = KERN_RESOURCE_SHORTAGE;
+-		goto out;
++	kr = dtape_map_shared(target_map, address, map_size, mask, flags & VM_FLAGS_ANYWHERE, flags & VM_FLAGS_OVERWRITE, desc, offset, dtape_linux_protection(*cur_protection));
++	dtape_map_shared_descriptor_release(desc);
++	if (kr != KERN_SUCCESS) {
++		return kr;
+ 	}
+ 
+-	dtape_map_insert_shared_entry(target_map, target_shared_entry);
+-	target_shared_entry = NULL; // the map now owns the shared entry
+-
+ 	*max_protection = VM_PROT_ALL;
+-	*cur_protection = vm_prot;
+-	*address = target_addr;
+ 
+ 	if (flags & VM_FLAGS_RETURN_DATA_ADDR) {
+ 		*address += memory_address - start_memaddr;
+ 	}
+ 
+-out:
+-	if (mapped_addr) {
+-		if (munmap(mapped_addr, map_size) < 0) {
+-			dtape_log_error("failed to unmap memfd");
+-		}
+-	}
+-
+-	if (descriptor) {
+-		dtape_map_shared_descriptor_release(descriptor);
+-	}
+-
+-	if (src_shared_entry) {
+-		dtape_map_shared_entry_destroy(src_shared_entry);
+-	}
+-
+-	if (target_shared_entry) {
+-		dtape_map_shared_entry_destroy(target_shared_entry);
+-	}
+-
+-	if (memfd >= 0) {
+-		close(memfd);
+-	}
+-
+-	return kr;
++	return KERN_SUCCESS;
+ };
+ 
+ kern_return_t mach_vm_remap_external(vm_map_t target_map, mach_vm_offset_t* address, mach_vm_size_t size, mach_vm_offset_t mask, int flags, vm_map_t src_map, mach_vm_offset_t memory_address, boolean_t copy, vm_prot_t* cur_protection, vm_prot_t* max_protection, vm_inherit_t inheritance) {
+@@ -1104,11 +1380,11 @@ kern_return_t mach_vm_remap_new_external(vm_map_t target_map, mach_vm_offset_t*
+ };
+ 
+ kern_return_t mach_vm_wire_external(host_priv_t host_priv, vm_map_t map, mach_vm_offset_t start, mach_vm_size_t size, vm_prot_t access) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_zone_force_gc(host_t host) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_zone_get_btlog_records(host_priv_t host, mach_zone_name_t name, zone_btrecord_array_t* recsp, mach_msg_type_number_t* recsCntp) {
+@@ -1122,31 +1398,31 @@ kern_return_t mach_zone_get_zlog_zones(host_priv_t host, mach_zone_name_array_t*
+ };
+ 
+ kern_return_t mach_zone_info(host_priv_t host, mach_zone_name_array_t* namesp, mach_msg_type_number_t* namesCntp, mach_zone_info_array_t* infop, mach_msg_type_number_t* infoCntp) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_zone_info_for_largest_zone(host_priv_t host, mach_zone_name_t* namep, mach_zone_info_t* infop) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t mach_zone_info_for_zone(host_priv_t host, mach_zone_name_t name, mach_zone_info_t* infop) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t vm_map_page_query_internal(vm_map_t target_map, vm_map_offset_t offset, int* disposition, int* ref_count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t vm_map_purgable_control(vm_map_t map, vm_map_offset_t address, vm_purgable_t control, int* state) {
+-	dtape_stub_unsafe();
++	return dtape_purgable_control(control, state);
+ };
+ 
+ kern_return_t vm_map_region(vm_map_t map, vm_map_offset_t* address, vm_map_size_t* size, vm_region_flavor_t flavor, vm_region_info_t info, mach_msg_type_number_t* count, mach_port_t* object_name) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t vm_map_region_recurse_64(vm_map_t map, vm_map_offset_t* address, vm_map_size_t* size, natural_t* nesting_depth, vm_region_submap_info_64_t submap_info, mach_msg_type_number_t* count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t vm_map_unwire(vm_map_t map, vm_map_offset_t start, vm_map_offset_t end, boolean_t user_wire) {
+@@ -1165,7 +1441,7 @@ kern_return_t vm32__task_wire(vm_map_t map, boolean_t must_wire) {
+ };
+ 
+ kern_return_t vm32__map_exec_lockdown(vm_map_t map) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ // <copied from="xnu://7195.141.2/osfmk/vm/vm_user.c">
+diff --git a/duct-tape/src/processor.c b/duct-tape/src/processor.c
+index 76fdd4f..086bb29 100644
+--- a/duct-tape/src/processor.c
++++ b/duct-tape/src/processor.c
+@@ -67,15 +67,15 @@ kern_return_t processor_assign(processor_t processor, processor_set_t new_pset,
+ };
+ 
+ kern_return_t processor_control(processor_t processor, processor_info_t info, mach_msg_type_number_t count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_exit_from_user(processor_t processor) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_get_assignment(processor_t processor, processor_set_t* pset) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_info(processor_t processor, processor_flavor_t flavor, host_t* host, processor_info_t raw_info, mach_msg_type_number_t* count) {
+@@ -138,31 +138,31 @@ kern_return_t processor_info(processor_t processor, processor_flavor_t flavor, h
+ };
+ 
+ kern_return_t processor_set_create(host_t host, processor_set_t* new_set, processor_set_t* new_name) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_set_destroy(processor_set_t pset) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_set_max_priority(processor_set_t pset, int max_priority, boolean_t change_threads) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_set_policy_control(processor_set_t pset, int flavor, processor_set_info_t policy_info, mach_msg_type_number_t count, boolean_t change) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_set_policy_disable(processor_set_t pset, int policy, boolean_t change_threads) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_set_policy_enable(processor_set_t pset, int policy) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_set_stack_usage(processor_set_t pset, unsigned int* totalp, vm_size_t* spacep, vm_size_t* residentp, vm_size_t* maxusagep, vm_offset_t* maxstackp) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_set_statistics(processor_set_t pset, int flavor, processor_set_info_t raw_info, mach_msg_type_number_t* count) {
+@@ -197,19 +197,19 @@ kern_return_t processor_set_statistics(processor_set_t pset, int flavor, process
+ };
+ 
+ kern_return_t processor_set_tasks(processor_set_t pset, task_array_t* task_list, mach_msg_type_number_t* count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_set_tasks_with_flavor(processor_set_t pset, mach_task_flavor_t flavor, task_array_t* task_list, mach_msg_type_number_t* count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_set_threads(processor_set_t pset, thread_array_t* thread_list, mach_msg_type_number_t* count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t processor_start_from_user(processor_t processor) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ // <copied from="xnu://7195.141.2/osfmk/kern/processor.c" modified>
+diff --git a/duct-tape/src/stubs.c b/duct-tape/src/stubs.c
+index dc1cfa5..ecd7c10 100644
+--- a/duct-tape/src/stubs.c
++++ b/duct-tape/src/stubs.c
+@@ -59,6 +59,10 @@ void dtape_stub_log(const char* function_name, int safety, const char* subsectio
+ 		log_level = dtape_log_level_error;
+ 		do_abort = true;
+ 		kind_info = " (unsafe)";
++	} else if (safety == 2) {
++		log_level = dtape_log_level_error;
++		do_abort = false;
++		kind_info = " (unsupported)";
+ 	} else {
+ 		if (!log_safe_stubs) {
+ 			return;
+@@ -210,7 +214,7 @@ kern_return_t kmod_get_info(host_t host, kmod_info_array_t* kmod_list, mach_msg_
+ };
+ 
+ kern_return_t kext_request(host_priv_t hostPriv, uint32_t clientLogSpec, vm_offset_t requestIn, mach_msg_type_number_t requestLengthIn, vm_offset_t* responseOut, mach_msg_type_number_t* responseLengthOut, vm_offset_t* logDataOut, mach_msg_type_number_t* logDataLengthOut, kern_return_t* op_result) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ uint32_t PE_i_can_has_debugger(uint32_t* something) {
+diff --git a/duct-tape/src/task.c b/duct-tape/src/task.c
+index a9eb4bc..9655e23 100644
+--- a/duct-tape/src/task.c
++++ b/duct-tape/src/task.c
+@@ -276,27 +276,27 @@ void task_watchport_elem_deallocate(struct task_watchport_elem* watchport_elem)
+ };
+ 
+ kern_return_t task_create_suid_cred(task_t task, suid_cred_path_t path, suid_cred_uid_t uid, suid_cred_t* sc_p) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_dyld_process_info_notify_deregister(task_t task, mach_port_name_t rcv_name) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_dyld_process_info_notify_register(task_t task, ipc_port_t sright) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_generate_corpse(task_t task, ipc_port_t* corpse_task_port) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_get_assignment(task_t task, processor_set_t* pset) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_get_state(task_t  task, int flavor, thread_state_t state, mach_msg_type_number_t* state_count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_info(task_t xtask, task_flavor_t flavor, task_info_t task_info_out, mach_msg_type_number_t* task_info_count) {
+@@ -521,7 +521,7 @@ kern_return_t task_info(task_t xtask, task_flavor_t flavor, task_info_t task_inf
+ 		};
+ 
+ 		default:
+-			dtape_stub_unsafe("unimplemented flavor");
++			dtape_stub_unsupported("unimplemented flavor");
+ 	}
+ };
+ 
+@@ -536,11 +536,11 @@ bool task_is_driver(task_t task) {
+ };
+ 
+ kern_return_t task_map_corpse_info(task_t task, task_t corpse_task, vm_address_t* kcd_addr_begin, uint32_t* kcd_size) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_map_corpse_info_64(task_t task, task_t corpse_task, mach_vm_address_t* kcd_addr_begin, mach_vm_size_t* kcd_size) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ void task_name_deallocate(task_name_t task_name) {
+@@ -548,7 +548,7 @@ void task_name_deallocate(task_name_t task_name) {
+ };
+ 
+ kern_return_t task_policy_get(task_t task, task_policy_flavor_t flavor, task_policy_t policy_info, mach_msg_type_number_t* count, boolean_t* get_default) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ void task_policy_get_deallocate(task_policy_get_t task_policy_get) {
+@@ -565,39 +565,39 @@ void task_policy_set_deallocate(task_policy_set_t task_policy_set) {
+ };
+ 
+ kern_return_t task_purgable_info(task_t task, task_purgable_info_t* stats) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_register_dyld_image_infos(task_t task, dyld_kernel_image_info_array_t infos_copy, mach_msg_type_number_t infos_len) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_register_dyld_shared_cache_image_info(task_t task, dyld_kernel_image_info_t cache_img, boolean_t no_cache, boolean_t private_cache) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_restartable_ranges_register(task_t task, task_restartable_range_t* ranges, mach_msg_type_number_t count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_restartable_ranges_synchronize(task_t task) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_set_exc_guard_behavior(task_t task, task_exc_guard_behavior_t behavior) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_set_info(task_t task, task_flavor_t flavor, task_info_t task_info_in, mach_msg_type_number_t task_info_count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_set_phys_footprint_limit(task_t task, int new_limit_mb, int* old_limit_mb) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_set_state(task_t task, int flavor, thread_state_t state, mach_msg_type_number_t state_count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ void task_suspension_token_deallocate(task_suspension_token_t token) {
+@@ -605,11 +605,11 @@ void task_suspension_token_deallocate(task_suspension_token_t token) {
+ };
+ 
+ kern_return_t task_terminate(task_t task) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t task_unregister_dyld_image_infos(task_t task, dyld_kernel_image_info_array_t infos_copy, mach_msg_type_number_t infos_len) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ static kern_return_t task_for_pid_internal(mach_port_name_t target_tport, int pid, uintptr_t t, bool task_name) {
 diff --git a/duct-tape/src/thread.c b/duct-tape/src/thread.c
-index f4ce909..3a50884 100644
+index f4ce909..ef4ef5b 100644
 --- a/duct-tape/src/thread.c
 +++ b/duct-tape/src/thread.c
 @@ -22,6 +22,8 @@
@@ -23,7 +1539,20 @@ index f4ce909..3a50884 100644
  #define LINUX_TRAP_HWBKPT 4
  
  #define LINUX_SIGSEGV 11
-@@ -272,7 +274,8 @@ void dtape_thread_process_signal(dtape_thread_t* thread, int bsd_signal_number,
+@@ -51,6 +53,12 @@ dtape_thread_t* dtape_thread_create(dtape_task_t* task, uint64_t nsid, void* con
+ 
+ 	thread->context = context;
+ 	thread->processing_signal = false;
++	thread->fixed_priority = FALSE;
++	memset(&thread->time_constraint, 0, sizeof(thread->time_constraint));
++	thread->importance = 0;
++	thread->affinity_tag = THREAD_AFFINITY_TAG_NULL;
++	thread->latency_qos_tier = LATENCY_QOS_TIER_UNSPECIFIED;
++	thread->throughput_qos_tier = THROUGHPUT_QOS_TIER_UNSPECIFIED;
+ 	thread->name = NULL;
+ 	thread->waiting_suspended = false;
+ 	LIST_INIT(&thread->user_states);
+@@ -272,7 +280,8 @@ void dtape_thread_process_signal(dtape_thread_t* thread, int bsd_signal_number,
  
  	thread->processing_signal = true;
  
@@ -33,7 +1562,7 @@ index f4ce909..3a50884 100644
  		if (task->has_sigexc) {
  			codes[0] = EXC_SOFT_SIGNAL;
  			codes[1] = bsd_signal_number;
-@@ -286,14 +289,24 @@ void dtape_thread_process_signal(dtape_thread_t* thread, int bsd_signal_number,
+@@ -286,14 +295,24 @@ void dtape_thread_process_signal(dtape_thread_t* thread, int bsd_signal_number,
  
  	int mach_exception = 0;
  	switch (linux_signal_number) {
@@ -62,7 +1591,233 @@ index f4ce909..3a50884 100644
  			break;
  		case LINUX_SIGILL:
  			mach_exception = EXC_BAD_INSTRUCTION;
-@@ -2032,7 +2045,12 @@ ux_exception(int                        exception,
+@@ -363,7 +382,7 @@ kern_return_t handle_ux_exception(thread_t xthread, int exception, mach_exceptio
+ 	if (thread->processing_signal) {
+ 		dtape_hooks->thread_set_pending_signal(thread->context, ux_signal);
+ 	} else {
+-		dtape_stub_unsafe("handle_ux_exception(): TODO: introduce signal into thread");
++		dtape_stub_unsupported("handle_ux_exception(): TODO: introduce signal into thread");
+ 	}
+ 
+ 	return KERN_SUCCESS;
+@@ -549,6 +568,15 @@ wait_result_t thread_block(thread_continue_t continuation) {
+ boolean_t thread_unblock(thread_t xthread, wait_result_t wresult) {
+ 	dtape_thread_t* thread = dtape_thread_for_xnu_thread(xthread);
+ 	thread->xnu_thread.wait_result = wresult;
++
++	// or the timeout of this wait would end a later one
++	if (xthread->wait_timer_is_set) {
++		if (timer_call_cancel(&xthread->wait_timer)) {
++			xthread->wait_timer_active--;
++		}
++		xthread->wait_timer_is_set = FALSE;
++	}
++
+ 	dtape_hooks->thread_resume(thread->context);
+ 	return TRUE;
+ };
+@@ -1170,15 +1198,15 @@ void thread_poll_yield(thread_t self) {
+ };
+ 
+ kern_return_t act_get_state_to_user(thread_t thread, int flavor, thread_state_t state, mach_msg_type_number_t* count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t act_set_state_from_user(thread_t thread, int flavor, thread_state_t state, mach_msg_type_number_t count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t thread_abort(thread_t thread) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t thread_abort_safely(thread_t thread) {
+@@ -1192,15 +1220,15 @@ kern_return_t thread_abort_safely(thread_t thread) {
+ };
+ 
+ kern_return_t thread_convert_thread_state(thread_t thread, int direction, thread_state_flavor_t flavor, thread_state_t in_state, mach_msg_type_number_t in_state_count, thread_state_t out_state, mach_msg_type_number_t* out_state_count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t thread_create_from_user(task_t task, thread_t* new_thread) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t thread_create_running_from_user(task_t task, int flavor, thread_state_t new_state, mach_msg_type_number_t new_state_count, thread_t* new_thread) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t thread_depress_abort_from_user(thread_t thread) {
+@@ -1293,7 +1321,7 @@ kern_return_t thread_info(thread_t xthread, thread_flavor_t flavor, thread_info_
+ 		};
+ 
+ 		default:
+-			dtape_stub_unsafe("Unimplemented flavor");
++			dtape_stub_unsupported("Unimplemented flavor");
+ 	}
+ };
+ 
+@@ -1302,33 +1330,143 @@ kern_return_t thread_policy(thread_t thread, policy_t policy, policy_base_t base
+ 	return KERN_SUCCESS;
+ };
+ 
+-kern_return_t thread_policy_get(thread_t thread, thread_policy_flavor_t flavor, thread_policy_t policy_info, mach_msg_type_number_t* count, boolean_t* get_default) {
+-	dtape_stub_unsafe();
++/**
++ * The policies that are a single number.
++ */
++static integer_t* dtape_thread_policy_value(dtape_thread_t* thread, thread_policy_flavor_t flavor) {
++	switch (flavor) {
++		case THREAD_PRECEDENCE_POLICY:
++			return &thread->importance;
++		case THREAD_AFFINITY_POLICY:
++			return &thread->affinity_tag;
++		case THREAD_LATENCY_QOS_POLICY:
++			return &thread->latency_qos_tier;
++		case THREAD_THROUGHPUT_QOS_POLICY:
++			return &thread->throughput_qos_tier;
++		default:
++			return NULL;
++	}
+ };
+ 
+-kern_return_t thread_policy_set(thread_t thread, thread_policy_flavor_t flavor, thread_policy_t policy_info, mach_msg_type_number_t count) {
+-	dtape_stub_safe();
+-	return KERN_SUCCESS;
++kern_return_t thread_policy_get(thread_t xthread, thread_policy_flavor_t flavor, thread_policy_t policy_info, mach_msg_type_number_t* count, boolean_t* get_default) {
++	if (xthread == THREAD_NULL) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	dtape_thread_t* thread = dtape_thread_for_xnu_thread(xthread);
++	const bool real_time = thread->time_constraint.computation != 0;
++	integer_t* value = dtape_thread_policy_value(thread, flavor);
++	kern_return_t kr = KERN_SUCCESS;
++
++	thread_mtx_lock(xthread);
++
++	if (value) {
++		if (*count < 1) {
++			kr = KERN_INVALID_ARGUMENT;
++		} else {
++			*(integer_t*)policy_info = *get_default ? 0 : *value;
++			*count = 1;
++		}
++	} else if (flavor == THREAD_EXTENDED_POLICY) {
++		// threads under a time constraint have this policy's default only
++		*get_default = *get_default || real_time;
++		if (*count >= THREAD_EXTENDED_POLICY_COUNT) {
++			((thread_extended_policy_t)policy_info)->timeshare = *get_default || !thread->fixed_priority;
++			*count = THREAD_EXTENDED_POLICY_COUNT;
++		}
++	} else if (flavor == THREAD_TIME_CONSTRAINT_POLICY) {
++		if (*count < THREAD_TIME_CONSTRAINT_POLICY_COUNT) {
++			kr = KERN_INVALID_ARGUMENT;
++		} else {
++			thread_time_constraint_policy_t info = (thread_time_constraint_policy_t)policy_info;
++			*get_default = *get_default || !real_time;
++			if (*get_default) {
++				mach_timebase_info_data_t base;
++				clock_timebase_info(&base);
++				info->period = 0;
++				info->computation = 5 * NSEC_PER_MSEC * base.denom / base.numer;
++				info->constraint = 10 * NSEC_PER_MSEC * base.denom / base.numer;
++				info->preemptible = TRUE;
++			} else {
++				*info = thread->time_constraint;
++			}
++			*count = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
++		}
++	} else {
++		kr = KERN_INVALID_ARGUMENT;
++	}
++
++	thread_mtx_unlock(xthread);
++
++	return kr;
++};
++
++kern_return_t thread_policy_set(thread_t xthread, thread_policy_flavor_t flavor, thread_policy_t policy_info, mach_msg_type_number_t count) {
++	if (xthread == THREAD_NULL) {
++		return KERN_INVALID_ARGUMENT;
++	}
++
++	dtape_thread_t* thread = dtape_thread_for_xnu_thread(xthread);
++	const bool was_real_time = thread->time_constraint.computation != 0;
++	integer_t* value = dtape_thread_policy_value(thread, flavor);
++	kern_return_t kr = KERN_SUCCESS;
++
++	thread_mtx_lock(xthread);
++
++	if (value) {
++		if (count < 1) {
++			kr = KERN_INVALID_ARGUMENT;
++		} else {
++			*value = *(integer_t*)policy_info;
++		}
++	} else if (flavor == THREAD_EXTENDED_POLICY) {
++		thread->fixed_priority = count >= THREAD_EXTENDED_POLICY_COUNT && !((thread_extended_policy_t)policy_info)->timeshare;
++		memset(&thread->time_constraint, 0, sizeof(thread->time_constraint));
++	} else if (flavor == THREAD_TIME_CONSTRAINT_POLICY) {
++		thread_time_constraint_policy_t info = (thread_time_constraint_policy_t)policy_info;
++		uint64_t computation_ns = 0;
++		if (count >= THREAD_TIME_CONSTRAINT_POLICY_COUNT) {
++			absolutetime_to_nanoseconds(info->computation, &computation_ns);
++		}
++		// XNU takes computations from 50 us to 50 ms
++		if (count < THREAD_TIME_CONSTRAINT_POLICY_COUNT || info->constraint < info->computation || computation_ns < 50 * NSEC_PER_USEC || computation_ns > 50 * NSEC_PER_MSEC) {
++			kr = KERN_INVALID_ARGUMENT;
++		} else {
++			thread->time_constraint = *info;
++		}
++	} else {
++		kr = KERN_INVALID_ARGUMENT;
++	}
++
++	const bool is_real_time = thread->time_constraint.computation != 0;
++
++	thread_mtx_unlock(xthread);
++
++	if (is_real_time != was_real_time) {
++		dtape_hooks->thread_set_real_time(thread->context, is_real_time);
++	}
++
++	return kr;
+ };
+ 
+ kern_return_t thread_set_mach_voucher(thread_t thread, ipc_voucher_t voucher) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t thread_set_policy(thread_t thread, processor_set_t pset, policy_t policy, policy_base_t base, mach_msg_type_number_t base_count, policy_limit_t limit, mach_msg_type_number_t limit_count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t thread_wire(host_priv_t host_priv, thread_t thread, boolean_t wired) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t thread_getstatus_to_user(thread_t thread, int flavor, thread_state_t tstate, mach_msg_type_number_t* count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ kern_return_t thread_setstatus_from_user(thread_t thread, int flavor, thread_state_t tstate, mach_msg_type_number_t count) {
+-	dtape_stub_unsafe();
++	dtape_stub_unsupported();
+ };
+ 
+ boolean_t thread_should_abort(thread_t thread) {
+@@ -2032,7 +2170,12 @@ ux_exception(int                        exception,
  
  	switch (exception) {
  	case EXC_BAD_ACCESS:
@@ -103,10 +1858,19 @@ index 0000000..fdef7e4
 +
 +#endif // _DARLINGSERVER_CRASH_REPORT_HPP_
 diff --git a/internal-include/darlingserver/process.hpp b/internal-include/darlingserver/process.hpp
-index c97be30..a54ca4a 100644
+index c97be30..6e4c437 100644
 --- a/internal-include/darlingserver/process.hpp
 +++ b/internal-include/darlingserver/process.hpp
-@@ -102,6 +102,7 @@ namespace DarlingServer {
+@@ -81,6 +81,8 @@ namespace DarlingServer {
+ 			int protection;
+ 			uint64_t mapOffset;
+ 			bool shared;
++			uint64_t device;
++			uint64_t inode;
+ 		};
+ 
+ 	private:
+@@ -102,6 +104,7 @@ namespace DarlingServer {
  		Architecture _architecture;
  		std::weak_ptr<Process> _tracerProcess;
  		std::string _executablePath;
@@ -114,6 +1878,23 @@ index c97be30..a54ca4a 100644
  		bool _dead = false;
  		std::shared_ptr<Process> _selfReference = nullptr;
  		std::vector<uint32_t> _groups;
+diff --git a/internal-include/darlingserver/thread.hpp b/internal-include/darlingserver/thread.hpp
+index 57117f2..1602957 100644
+--- a/internal-include/darlingserver/thread.hpp
++++ b/internal-include/darlingserver/thread.hpp
+@@ -260,6 +260,12 @@ namespace DarlingServer {
+ 		void waitWhileUserSuspended(uintptr_t threadStateAddress, uintptr_t floatStateAddress);
+ 		void sendSignal(int signal) const;
+ 
++		/**
++		 * Asks Linux to schedule the thread ahead of all ordinary ones, or as an ordinary one again.
++		 * This takes `CAP_SYS_NICE` or an `RLIMIT_RTPRIO` for the process; the thread is left as it is without them.
++		 */
++		void setRealTime(bool realTime) const;
++
+ 		/**
+ 		 * Informs this Thread instance that the thread it was managing has died.
+ 		 */
 diff --git a/scripts/generate-rpc-wrappers.py b/scripts/generate-rpc-wrappers.py
 index e35221c..3f8b4c5 100755
 --- a/scripts/generate-rpc-wrappers.py
@@ -535,10 +2316,18 @@ index 0000000..2183191
 +
 +#endif
 diff --git a/src/process.cpp b/src/process.cpp
-index 9cd7b81..ab06757 100644
+index 9cd7b81..5156bce 100644
 --- a/src/process.cpp
 +++ b/src/process.cpp
-@@ -78,6 +78,10 @@ DarlingServer::Process::Process(ID id, NSID nsid, Architecture architecture, int
+@@ -19,6 +19,7 @@
+ 
+ #include <darlingserver/process.hpp>
+ #include <darlingserver/registry.hpp>
++#include <sys/sysmacros.h>
+ #include <sys/syscall.h>
+ #include <unistd.h>
+ #include <sys/uio.h>
+@@ -78,6 +79,10 @@ DarlingServer::Process::Process(ID id, NSID nsid, Architecture architecture, int
  		_vchrootDescriptor = parentProcess->_vchrootDescriptor;
  		_cachedVchrootPath = parentProcess->_cachedVchrootPath;
  
@@ -549,3 +2338,97 @@ index 9cd7b81..ab06757 100644
  		// inherit groups from parent process
  		_groups = parentProcess->_groups;
  	}
+@@ -465,7 +470,7 @@ DarlingServer::Process::MemoryInfo DarlingServer::Process::memoryInfo() const {
+ 	return info;
+ };
+ 
+-static const std::regex memoryRegionEntryRegex("([0-9a-fA-F]+)\\-([0-9a-fA-F]+)\\s+((?:r|w|x|p|s|\\-)+)\\s+([0-9a-fA-F]+)");
++static const std::regex memoryRegionEntryRegex("([0-9a-fA-F]+)\\-([0-9a-fA-F]+)\\s+((?:r|w|x|p|s|\\-)+)\\s+([0-9a-fA-F]+)\\s+([0-9a-fA-F]+):([0-9a-fA-F]+)\\s+([0-9]+)");
+ 
+ DarlingServer::Process::MemoryRegionInfo DarlingServer::Process::memoryRegionInfo(uintptr_t address) const {
+ 	if (isDead()) {
+@@ -512,6 +517,8 @@ DarlingServer::Process::MemoryRegionInfo DarlingServer::Process::memoryRegionInf
+ 		}
+ 
+ 		info.shared = perms.find('s') != std::string::npos;
++		info.device = makedev(std::stoul(match[5].str(), nullptr, 16), std::stoul(match[6].str(), nullptr, 16));
++		info.inode = std::stoull(match[7].str());
+ 
+ 		return info;
+ 	}
+diff --git a/src/server.cpp b/src/server.cpp
+index e502e28..de1fd96 100644
+--- a/src/server.cpp
++++ b/src/server.cpp
+@@ -209,6 +209,10 @@ struct DTapeHooks {
+ 		}
+ 	};
+ 
++	static void dtape_hook_thread_set_real_time(void* thread_context, bool real_time) {
++		static_cast<DarlingServer::Thread*>(thread_context)->setRealTime(real_time);
++	};
++
+ 	static void dtape_hook_thread_context_dispose(void* thread_context) {
+ 		static_cast<DarlingServer::Thread*>(thread_context)->_dispose();
+ 	};
+@@ -287,6 +291,8 @@ struct DTapeHooks {
+ 			memory_region_info->map_offset = info.mapOffset;
+ 			protection = info.protection;
+ 			memory_region_info->shared = info.shared;
++			memory_region_info->device = info.device;
++			memory_region_info->inode = info.inode;
+ 		} catch (...) {
+ 			return false;
+ 		}
+@@ -305,6 +311,16 @@ struct DTapeHooks {
+ 		return true;
+ 	};
+ 
++	static bool dtape_hook_file_identity(int fd, uint64_t* device, uint64_t* inode) {
++		struct stat status;
++		if (fstat(fd, &status) < 0) {
++			return false;
++		}
++		*device = status.st_dev;
++		*inode = status.st_ino;
++		return true;
++	};
++
+ 	static uintptr_t dtape_hook_task_allocate_pages(void* task_context, size_t page_count, int protection, uintptr_t address_hint, dtape_memory_flags_t flags) {
+ 		try {
+ 			return static_cast<DarlingServer::Process*>(task_context)->allocatePages(page_count, protection, address_hint, flags & dtape_memory_flag_fixed, flags & dtape_memory_flag_overwrite);
+@@ -405,6 +421,7 @@ struct DTapeHooks {
+ 		.thread_lookup_eternal = dtape_hook_thread_lookup_eternal,
+ 		.thread_get_state = dtape_hook_thread_get_state,
+ 		.thread_send_signal = dtape_hook_thread_send_signal,
++		.thread_set_real_time = dtape_hook_thread_set_real_time,
+ 		.thread_context_dispose = dtape_hook_thread_context_dispose,
+ 		.thread_eternal_id = dtape_hook_thread_eternal_id,
+ 
+@@ -419,6 +436,7 @@ struct DTapeHooks {
+ 		.task_lookup_eternal = dtape_hook_task_lookup_eternal,
+ 		.task_get_memory_info = dtape_hook_task_get_memory_info,
+ 		.task_get_memory_region_info = dtape_hook_task_get_memory_region_info,
++		.file_identity = dtape_hook_file_identity,
+ 		.task_allocate_pages = dtape_hook_task_allocate_pages,
+ 		.task_free_pages = dtape_hook_task_free_pages,
+ 		.task_map_file = dtape_hook_task_map_file,
+diff --git a/src/thread.cpp b/src/thread.cpp
+index 5563ad9..0d12552 100644
+--- a/src/thread.cpp
++++ b/src/thread.cpp
+@@ -1425,6 +1425,14 @@ void DarlingServer::Thread::waitWhileUserSuspended(uintptr_t threadStateAddress,
+ 	}
+ };
+ 
++void DarlingServer::Thread::setRealTime(bool realTime) const {
++	struct sched_param param = {};
++	param.sched_priority = realTime ? 10 : 0;
++	if (sched_setscheduler(_tid, (realTime ? SCHED_RR : SCHED_OTHER) | SCHED_RESET_ON_FORK, &param) < 0) {
++		threadLog.warning() << *this << ": not permitted to change the scheduling of the thread: " << strerror(errno) << threadLog.endLog;
++	}
++};
++
+ void DarlingServer::Thread::sendSignal(int signal) const {
+ 	if (isDead()) {
+ 		return;

@@ -166,7 +166,10 @@ static void notificationEvent(const WireMessage& m, const void* payload, size_t 
 			c->pending.push_back(n);
 		}
 		if (c->block)
-			dispatch_async(c->queue, ^{ deliverNotifications(c); });
+		{
+			const std::shared_ptr<Client> kept = c;	// blocks capture references as such
+			dispatch_async(c->queue, ^{ deliverNotifications(kept); });
+		}
 		else
 		{
 			CFRunLoopSourceSignal(c->source);
