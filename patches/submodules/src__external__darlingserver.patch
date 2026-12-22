@@ -1,0 +1,551 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4920879..2a64771 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -118,6 +118,7 @@ add_executable(darlingserver
+ 	src/kqchan.cpp
+ 	src/async-writer.cpp
+ 	src/stack-pool.cpp
++	src/crash-report.cpp
+ )
+ 
+ add_dependencies(darlingserver
+diff --git a/duct-tape/src/thread.c b/duct-tape/src/thread.c
+index f4ce909..3a50884 100644
+--- a/duct-tape/src/thread.c
++++ b/duct-tape/src/thread.c
+@@ -22,6 +22,8 @@
+ 
+ #define LINUX_SI_USER 0
+ #define LINUX_SI_KERNEL 0x80
++#define LINUX_SEGV_ACCERR 2
++#define LINUX_BUS_ADRALN 1
+ #define LINUX_TRAP_HWBKPT 4
+ 
+ #define LINUX_SIGSEGV 11
+@@ -272,7 +274,8 @@ void dtape_thread_process_signal(dtape_thread_t* thread, int bsd_signal_number,
+ 
+ 	thread->processing_signal = true;
+ 
+-	if (code == LINUX_SI_USER) {
++	// zero and negative codes mean that the signal was sent by a process (kill, tkill, sigqueue)
++	if (code <= LINUX_SI_USER) {
+ 		if (task->has_sigexc) {
+ 			codes[0] = EXC_SOFT_SIGNAL;
+ 			codes[1] = bsd_signal_number;
+@@ -286,14 +289,24 @@ void dtape_thread_process_signal(dtape_thread_t* thread, int bsd_signal_number,
+ 
+ 	int mach_exception = 0;
+ 	switch (linux_signal_number) {
+-		case LINUX_SIGSEGV: // KERN_INVALID_ADDRESS
++		case LINUX_SIGSEGV:
+ 			mach_exception = EXC_BAD_ACCESS;
+-			codes[0] = KERN_INVALID_ADDRESS;
+-			codes[1] = signal_address;
++			if (code == LINUX_SI_KERNEL) {
++				// general protection fault, e.g. for a non-canonical address
++				codes[0] = EXC_I386_GPFLT;
++			} else {
++				codes[0] = (code == LINUX_SEGV_ACCERR) ? KERN_PROTECTION_FAILURE : KERN_INVALID_ADDRESS;
++				codes[1] = signal_address;
++			}
+ 			break;
+ 		case LINUX_SIGBUS:
+ 			mach_exception = EXC_BAD_ACCESS;
+-			codes[0] = EXC_I386_ALIGNFLT;
++			if (code == LINUX_BUS_ADRALN) {
++				codes[0] = EXC_I386_ALIGNFLT;
++			} else {
++				codes[0] = KERN_MEMORY_ERROR;
++				codes[1] = signal_address;
++			}
+ 			break;
+ 		case LINUX_SIGILL:
+ 			mach_exception = EXC_BAD_INSTRUCTION;
+@@ -2032,7 +2045,12 @@ ux_exception(int                        exception,
+ 
+ 	switch (exception) {
+ 	case EXC_BAD_ACCESS:
++#ifdef __DARLING__
++		// general protection faults are SIGSEGV on x86
++		if (code == KERN_INVALID_ADDRESS || code == EXC_I386_GPFLT) {
++#else
+ 		if (code == KERN_INVALID_ADDRESS) {
++#endif
+ 			return SIGSEGV;
+ 		} else {
+ 			return SIGBUS;
+diff --git a/internal-include/darlingserver/crash-report.hpp b/internal-include/darlingserver/crash-report.hpp
+new file mode 100644
+index 0000000..fdef7e4
+--- /dev/null
++++ b/internal-include/darlingserver/crash-report.hpp
+@@ -0,0 +1,21 @@
++#ifndef _DARLINGSERVER_CRASH_REPORT_HPP_
++#define _DARLINGSERVER_CRASH_REPORT_HPP_
++
++#include <cstdint>
++#include <sys/types.h>
++
++namespace DarlingServer {
++	class Process;
++
++	/**
++	 * Writes a crash report for @p process to the user's ~/Library/Logs/DiagnosticReports within the prefix.
++	 *
++	 * @param signal      The Darwin number of the signal that is about to terminate the process.
++	 * @param code        The Linux `si_code` of the signal.
++	 * @param address     The faulting address, if any.
++	 * @param threadState Address of the crashed thread's x86_thread_state64_t in the process' memory.
++	 */
++	void writeCrashReport(Process& process, pid_t threadID, uint64_t dyldInfo, int signal, int code, uint64_t address, uint64_t threadState);
++};
++
++#endif // _DARLINGSERVER_CRASH_REPORT_HPP_
+diff --git a/internal-include/darlingserver/process.hpp b/internal-include/darlingserver/process.hpp
+index c97be30..a54ca4a 100644
+--- a/internal-include/darlingserver/process.hpp
++++ b/internal-include/darlingserver/process.hpp
+@@ -102,6 +102,7 @@ namespace DarlingServer {
+ 		Architecture _architecture;
+ 		std::weak_ptr<Process> _tracerProcess;
+ 		std::string _executablePath;
++		uintptr_t _dyldInfoAddress = 0;
+ 		bool _dead = false;
+ 		std::shared_ptr<Process> _selfReference = nullptr;
+ 		std::vector<uint32_t> _groups;
+diff --git a/scripts/generate-rpc-wrappers.py b/scripts/generate-rpc-wrappers.py
+index e35221c..3f8b4c5 100755
+--- a/scripts/generate-rpc-wrappers.py
++++ b/scripts/generate-rpc-wrappers.py
+@@ -176,6 +176,13 @@ calls = [
+ 		('new_bsd_signal_number', 'int32_t'),
+ 	]),
+ 
++	('crash_report', [
++		('bsd_signal_number', 'int32_t'),
++		('code', 'int32_t'),
++		('signal_address', 'uint64_t'),
++		('thread_state', 'uint64_t'),
++	], []),
++
+ 	('task_is_64_bit', [
+ 		('id', 'int32_t'),
+ 	], [
+diff --git a/src/call.cpp b/src/call.cpp
+index cc10f1d..94e450d 100644
+--- a/src/call.cpp
++++ b/src/call.cpp
+@@ -25,6 +25,7 @@
+ #include <darlingserver/logging.hpp>
+ #include <darlingserver/duct-tape.h>
+ #include <darlingserver/config.hpp>
++#include <darlingserver/crash-report.hpp>
+ #include <sys/fcntl.h>
+ #include <sys/syscall.h>
+ #include <darlingserver/kqchan.hpp>
+@@ -728,6 +729,19 @@ void DarlingServer::Call::Sigprocess::processCall() {
+ 	_sendReply(code, newBSDSignal);
+ };
+ 
++void DarlingServer::Call::CrashReport::processCall() {
++	int code = -ESRCH;
++
++	if (auto thread = _thread.lock()) {
++		if (auto process = thread->process()) {
++			writeCrashReport(*process, thread->id(), process->_dyldInfoAddress, _body.bsd_signal_number, _body.code, _body.signal_address, _body.thread_state);
++			code = 0;
++		}
++	}
++
++	_sendReply(code);
++};
++
+ void DarlingServer::Call::TaskIs64Bit::processCall() {
+ 	int code = 0;
+ 	bool is64Bit = false;
+@@ -849,6 +863,7 @@ void DarlingServer::Call::SetDyldInfo::processCall() {
+ 
+ 	if (auto thread = _thread.lock()) {
+ 		if (auto process = thread->process()) {
++			process->_dyldInfoAddress = _body.address;
+ 			dtape_task_set_dyld_info(process->_dtapeTask, _body.address, _body.length);
+ 		} else {
+ 			code = -ESRCH;
+diff --git a/src/crash-report.cpp b/src/crash-report.cpp
+new file mode 100644
+index 0000000..2183191
+--- /dev/null
++++ b/src/crash-report.cpp
+@@ -0,0 +1,356 @@
++/**
++ * This file is part of Darling.
++ *
++ * Copyright (C) 2026 Darling developers
++ *
++ * Darling is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * Darling is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++// Writes a text report when a guest process is about to die from a signal whose default action is to
++// create a core image (see sigaction(2)): what happened, a symbolicated backtrace of every thread,
++// and the UUID and load address of every image. It runs while the dying thread waits for our reply.
++
++#include <darlingserver/crash-report.hpp>
++#include <darlingserver/logging.hpp>
++#include <darlingserver/process.hpp>
++#include <darlingserver/server.hpp>
++
++#include <algorithm>
++#include <cstdarg>
++#include <cstring>
++#include <ctime>
++#include <filesystem>
++#include <map>
++#include <optional>
++#include <vector>
++
++#include <fcntl.h>
++#include <pwd.h>
++#include <sys/ptrace.h>
++#include <sys/uio.h>
++#include <sys/user.h>
++#include <sys/utsname.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#if __x86_64__
++
++namespace {
++
++DarlingServer::Log crashLog("crash");
++
++// The Mach-O structures below are described in <mach-o/loader.h>, <mach-o/nlist.h> and <mach-o/dyld_images.h>.
++struct MachHeader { uint32_t magic, cpuType, cpuSubtype, fileType, commandCount, commandSize, flags, reserved; };
++struct LoadCommand { uint32_t command, size; };
++struct SegmentCommand { uint32_t command, size; char name[16]; uint64_t address, vmSize, fileOffset, fileSize; uint32_t maxProt, initProt, sectionCount, flags; };
++struct Section { char name[16], segment[16]; uint64_t address, size; uint32_t offset, align, relocOffset, relocCount, flags, reserved[3]; };
++struct SymtabCommand { uint32_t command, size, symbolOffset, symbolCount, stringOffset, stringSize; };
++struct Symbol { uint32_t name; uint8_t type, section; uint16_t desc; uint64_t value; };
++struct ImageInfo { uint64_t header, path, modificationDate; };
++struct AllImageInfos { uint32_t version, count; uint64_t images, notification; bool detached, initialized; uint64_t dyld, jitInfo, dyldVersion, errorMessage; };
++// Laid out by CrashReporterClient.h
++struct Annotations { uint64_t version, message, signature, backtrace, message2; };
++
++struct Image {
++	uint64_t base = 0, end = 0, slide = 0;
++	std::string path = "???";
++	uint8_t uuid[16] = {};
++	uint64_t symbols = 0, strings = 0, annotations = 0;
++	uint32_t symbolCount = 0, stringSize = 0;
++	std::optional<std::map<uint64_t, std::string>> symbolTable;
++};
++
++struct Registers { uint64_t rax, rbx, rcx, rdx, rdi, rsi, rbp, rsp, r8, r9, r10, r11, r12, r13, r14, r15, rip, rflags, cs, fs, gs; };
++
++const struct { int number; const char* name; const char* exception; } signalNames[] = {
++	{ 3, "SIGQUIT", "EXC_CRASH" }, { 4, "SIGILL", "EXC_BAD_INSTRUCTION" }, { 5, "SIGTRAP", "EXC_BREAKPOINT" },
++	{ 6, "SIGABRT", "EXC_CRASH" }, { 7, "SIGEMT", "EXC_CRASH" }, { 8, "SIGFPE", "EXC_ARITHMETIC" },
++	{ 10, "SIGBUS", "EXC_BAD_ACCESS" }, { 11, "SIGSEGV", "EXC_BAD_ACCESS" }, { 12, "SIGSYS", "EXC_CRASH" },
++};
++
++class Reporter {
++	const pid_t _pid;
++	std::vector<Image> _images;
++	std::string _out;
++
++	// Not Process::readMemory(): a corrupt frame chain makes failed reads normal here.
++	size_t read(uint64_t address, void* buffer, size_t length) {
++		iovec local = { buffer, length }, remote = { (void*)address, length };
++		ssize_t count = process_vm_readv(_pid, &local, 1, &remote, 1, 0);
++		return count < 0 ? 0 : count;
++	};
++	template<typename T> bool read(uint64_t address, T& value) {
++		return address && read(address, &value, sizeof(value)) == sizeof(value);
++	};
++	std::string readString(uint64_t address) {
++		std::string result;
++		char chunk[256];
++		while (address && result.size() < 4096) {
++			// stop at page boundaries, so that a string that ends just before an unmapped page is complete
++			size_t length = std::min<size_t>(sizeof(chunk), 4096 - (address & 4095));
++			length = read(address, chunk, length);
++			size_t used = strnlen(chunk, length);
++			result.append(chunk, used);
++			if (used < length || !length) break;
++			address += length;
++		}
++		return result;
++	};
++
++	__attribute__((format(printf, 2, 3))) void print(const char* format, ...) {
++		char line[8192];
++		va_list args;
++		va_start(args, format);
++		vsnprintf(line, sizeof(line), format, args);
++		va_end(args);
++		_out += line;
++	};
++
++	void addImage(uint64_t base, const std::string& path) {
++		MachHeader header;
++		if (!read(base, header) || header.magic != 0xfeedfacf || header.commandSize > (16 << 20)) return;
++		std::vector<char> commands(header.commandSize);
++		if (read(base + sizeof(header), commands.data(), commands.size()) != commands.size()) return;
++
++		Image image;
++		image.base = base;
++		if (!path.empty()) image.path = path;
++		uint64_t linkeditAddress = 0, linkeditOffset = 0;
++		SymtabCommand symtab = {};
++
++		size_t offset = 0;
++		for (uint32_t i = 0; i < header.commandCount && offset + sizeof(LoadCommand) <= commands.size(); ++i) {
++			LoadCommand command;
++			memcpy(&command, &commands[offset], sizeof(command));
++			if (command.size < sizeof(command) || command.size > commands.size() - offset) break;
++			if (command.command == 0x19 /* LC_SEGMENT_64 */ && command.size >= sizeof(SegmentCommand)) {
++				SegmentCommand segment;
++				memcpy(&segment, &commands[offset], sizeof(segment));
++				if (!strncmp(segment.name, "__TEXT", 16)) {
++					image.slide = base - segment.address;
++					image.end = base + segment.vmSize;
++				} else if (!strncmp(segment.name, "__LINKEDIT", 16)) {
++					linkeditAddress = segment.address;
++					linkeditOffset = segment.fileOffset;
++				}
++				for (uint32_t j = 0; j < segment.sectionCount && sizeof(segment) + (j + 1) * sizeof(Section) <= command.size; ++j) {
++					Section section;
++					memcpy(&section, &commands[offset + sizeof(segment) + j * sizeof(section)], sizeof(section));
++					if (!strncmp(section.name, "__crash_info", 16)) image.annotations = section.address + image.slide;
++				}
++			} else if (command.command == 0x2 /* LC_SYMTAB */ && command.size >= sizeof(symtab)) {
++				memcpy(&symtab, &commands[offset], sizeof(symtab));
++			} else if (command.command == 0x1b /* LC_UUID */ && command.size >= 24) {
++				memcpy(image.uuid, &commands[offset + 8], 16);
++			}
++			offset += command.size;
++		}
++		if (linkeditAddress && symtab.symbolCount) {
++			image.symbols = linkeditAddress + image.slide + symtab.symbolOffset - linkeditOffset;
++			image.strings = linkeditAddress + image.slide + symtab.stringOffset - linkeditOffset;
++			image.symbolCount = symtab.symbolCount;
++			image.stringSize = symtab.stringSize;
++		}
++		_images.push_back(std::move(image));
++	};
++
++	void loadSymbols(Image& image) {
++		auto& table = image.symbolTable.emplace();
++		if (image.symbolCount > (8u << 20) || image.stringSize > (512u << 20)) return;
++		std::vector<Symbol> symbols(image.symbolCount);
++		std::vector<char> strings(image.stringSize);
++		if (read(image.symbols, symbols.data(), symbols.size() * sizeof(Symbol)) != symbols.size() * sizeof(Symbol)) return;
++		if (read(image.strings, strings.data(), strings.size()) != strings.size()) return;
++		for (auto& symbol: symbols) {
++			// only symbols defined in a section; no debugging entries
++			if ((symbol.type & 0xe0) || (symbol.type & 0x0e) != 0x0e || symbol.name >= strings.size()) continue;
++			table.emplace(symbol.value + image.slide, std::string(&strings[symbol.name], strnlen(&strings[symbol.name], strings.size() - symbol.name)));
++		}
++	};
++
++	Image* imageFor(uint64_t address) {
++		for (auto& image: _images) {
++			if (address >= image.base && address < image.end) return &image;
++		}
++		return nullptr;
++	};
++
++	void printFrame(int index, uint64_t address, bool isReturnAddress) {
++		auto image = imageFor(address);
++		if (!image) {
++			print("%-3d %-30s 0x%016lx\n", index, "???", address);
++			return;
++		}
++		if (!image->symbolTable) loadSymbols(*image);
++		auto name = image->path.substr(image->path.rfind('/') + 1);
++		// a return address can lie just past the end of a function that ends in a call
++		auto symbol = image->symbolTable->upper_bound(address - isReturnAddress);
++		if (symbol == image->symbolTable->begin()) {
++			print("%-3d %-30s 0x%016lx 0x%lx + %lu\n", index, name.c_str(), address, image->base, address - image->base);
++		} else {
++			--symbol;
++			print("%-3d %-30s 0x%016lx %s + %lu\n", index, name.c_str(), address, symbol->second.c_str(), address - symbol->first);
++		}
++	};
++
++	void printBacktrace(uint64_t rip, uint64_t rsp, uint64_t rbp) {
++		int index = 0;
++		printFrame(index++, rip, false);
++		uint64_t top;
++		// after a call through a bad pointer, the caller is on top of the stack
++		if (!imageFor(rip) && read(rsp, top) && imageFor(top)) printFrame(index++, top, true);
++		while (index < 256) {
++			uint64_t frame[2];
++			if (rbp < rsp || (rbp & 7) || !read(rbp, frame) || !frame[1]) break;
++			printFrame(index++, frame[1], true);
++			if (frame[0] <= rbp) break;
++			rbp = frame[0];
++		}
++	};
++
++	void printOtherThreads(pid_t crashedThread) {
++		std::vector<pid_t> threads;
++		std::error_code error;
++		for (auto& entry: std::filesystem::directory_iterator("/proc/" + std::to_string(_pid) + "/task", error)) {
++			threads.push_back(std::stoi(entry.path().filename().string()));
++		}
++		std::sort(threads.begin(), threads.end());
++		for (auto thread: threads) {
++			if (thread == crashedThread) continue;
++			// this fails when the process is being debugged; its debugger has the state then
++			if (ptrace(PTRACE_SEIZE, thread, 0, 0) != 0) continue;
++			user_regs_struct registers;
++			int status;
++			bool stopped = ptrace(PTRACE_INTERRUPT, thread, 0, 0) == 0 && waitpid(thread, &status, __WALL) == thread && WIFSTOPPED(status);
++			bool valid = stopped && ptrace(PTRACE_GETREGS, thread, 0, &registers) == 0;
++			if (stopped) ptrace(PTRACE_DETACH, thread, 0, (status >> 16) == PTRACE_EVENT_STOP ? 0 : WSTOPSIG(status));
++			if (!valid) continue;
++			print("\nThread %d:\n", thread);
++			printBacktrace(registers.rip, registers.rsp, registers.rbp);
++		}
++	};
++
++public:
++	Reporter(pid_t pid): _pid(pid) {};
++
++	std::string report(DarlingServer::Process& process, pid_t threadID, uint64_t dyldInfo, int signal, int code, uint64_t address, uint64_t threadState) {
++		const char* name = "unknown";
++		const char* exception = "EXC_CRASH";
++		for (auto& entry: signalNames) {
++			if (entry.number == signal) {
++				name = entry.name;
++				exception = entry.exception;
++			}
++		}
++		// positive codes come from the kernel; anything else was sent with kill(2) and friends
++		if (code <= 0) exception = "EXC_CRASH";
++
++		AllImageInfos infos = {};
++		if (read(dyldInfo, infos)) {
++			std::vector<ImageInfo> images(std::min<uint32_t>(infos.count, 100000));
++			images.resize(read(infos.images, images.data(), images.size() * sizeof(ImageInfo)) / sizeof(ImageInfo));
++			for (auto& image: images) addImage(image.header, readString(image.path));
++			if (!imageFor(infos.dyld)) addImage(infos.dyld, "/usr/lib/dyld");
++		}
++
++		char date[64];
++		time_t now = time(nullptr);
++		struct tm tm;
++		strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S %z", localtime_r(&now, &tm));
++		utsname host = {};
++		uname(&host);
++		auto path = process.executablePath();
++		auto parent = process.parentProcess();
++
++		print("Process:               %s [%d]\n", path.substr(path.rfind('/') + 1).c_str(), process.nsid());
++		print("Path:                  %s\n", path.c_str());
++		if (parent) {
++			auto parentPath = parent->executablePath();
++			print("Parent Process:        %s [%d]\n", parentPath.substr(parentPath.rfind('/') + 1).c_str(), parent->nsid());
++		}
++		print("Date/Time:             %s\n", date);
++		print("Host:                  Darling on %s %s %s\n", host.sysname, host.release, host.machine);
++		print("Linux Process/Thread:  %d/%d\n\n", _pid, threadID);
++		print("Exception Type:        %s (%s)\n", exception, name);
++		if (code > 0 && (signal == 10 || signal == 11)) print("Exception Codes:       code %d at 0x%016lx\n", code, address);
++		else print("Exception Codes:       code %d\n", code);
++
++		auto message = readString(infos.errorMessage);
++		if (!message.empty()) print("\nDyld Error Message:\n  %s\n", message.c_str());
++		bool first = true;
++		for (auto& image: _images) {
++			Annotations annotations;
++			if (!read(image.annotations, annotations)) continue;
++			for (auto pointer: { annotations.message, annotations.message2 }) {
++				auto text = readString(pointer);
++				if (text.empty()) continue;
++				if (first) print("\nApplication Specific Information:\n");
++				first = false;
++				print("%s%s", text.c_str(), text.back() == '\n' ? "" : "\n");
++			}
++		}
++
++		Registers r = {};
++		print("\nThread %d Crashed:\n", threadID);
++		if (read(threadState, r)) printBacktrace(r.rip, r.rsp, r.rbp);
++		printOtherThreads(threadID);
++
++		print("\nThread %d crashed with X86 Thread State (64-bit):\n", threadID);
++		print("  rax: 0x%016lx  rbx: 0x%016lx  rcx: 0x%016lx  rdx: 0x%016lx\n", r.rax, r.rbx, r.rcx, r.rdx);
++		print("  rdi: 0x%016lx  rsi: 0x%016lx  rbp: 0x%016lx  rsp: 0x%016lx\n", r.rdi, r.rsi, r.rbp, r.rsp);
++		print("   r8: 0x%016lx   r9: 0x%016lx  r10: 0x%016lx  r11: 0x%016lx\n", r.r8, r.r9, r.r10, r.r11);
++		print("  r12: 0x%016lx  r13: 0x%016lx  r14: 0x%016lx  r15: 0x%016lx\n", r.r12, r.r13, r.r14, r.r15);
++		print("  rip: 0x%016lx  rfl: 0x%016lx\n", r.rip, r.rflags);
++
++		print("\nBinary Images:\n");
++		std::sort(_images.begin(), _images.end(), [](const Image& a, const Image& b) { return a.base < b.base; });
++		for (auto& image: _images) {
++			const uint8_t* u = image.uuid;
++			print("0x%012lx - 0x%012lx %s <%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X> %s\n", image.base, image.end - 1,
++				image.path.substr(image.path.rfind('/') + 1).c_str(),
++				u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15], image.path.c_str());
++		}
++		return std::move(_out);
++	};
++};
++
++}
++
++void DarlingServer::writeCrashReport(Process& process, pid_t threadID, uint64_t dyldInfo, int signal, int code, uint64_t address, uint64_t threadState) {
++	auto user = getpwuid(getuid());
++	auto directory = Server::sharedInstance().prefix() + (user ? std::string("/Users/") + user->pw_name : "") + "/Library/Logs/DiagnosticReports";
++	std::error_code error;
++	std::filesystem::create_directories(directory, error);
++
++	auto text = Reporter(process.id()).report(process, threadID, dyldInfo, signal, code, address, threadState);
++
++	char date[32];
++	time_t now = time(nullptr);
++	struct tm tm;
++	strftime(date, sizeof(date), "%Y-%m-%d-%H%M%S", localtime_r(&now, &tm));
++	auto executable = process.executablePath();
++	auto path = directory + "/" + executable.substr(executable.rfind('/') + 1) + "_" + date + "_" + std::to_string(process.nsid()) + ".crash";
++
++	int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
++	if (fd < 0 || write(fd, text.data(), text.size()) != (ssize_t)text.size()) {
++		crashLog.error() << "Failed to write " << path << ": " << strerror(errno) << crashLog.endLog;
++	}
++	if (fd >= 0) close(fd);
++};
++
++#else
++
++void DarlingServer::writeCrashReport(Process& process, pid_t threadID, uint64_t dyldInfo, int signal, int code, uint64_t address, uint64_t threadState) {};
++
++#endif
+diff --git a/src/process.cpp b/src/process.cpp
+index 9cd7b81..ab06757 100644
+--- a/src/process.cpp
++++ b/src/process.cpp
+@@ -78,6 +78,10 @@ DarlingServer::Process::Process(ID id, NSID nsid, Architecture architecture, int
+ 		_vchrootDescriptor = parentProcess->_vchrootDescriptor;
+ 		_cachedVchrootPath = parentProcess->_cachedVchrootPath;
+ 
++		// a forked child has the same images; exec sets these again
++		_dyldInfoAddress = parentProcess->_dyldInfoAddress;
++		_executablePath = parentProcess->_executablePath;
++
+ 		// inherit groups from parent process
+ 		_groups = parentProcess->_groups;
+ 	}

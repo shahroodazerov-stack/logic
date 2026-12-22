@@ -136,6 +136,7 @@ void spawnShell(int fd)
 	int kq;
 
 	bool read_cmds = true;
+	bool exited = false;
 
 	argv = (char**) malloc(sizeof(char*) * 3);
 	argv[0] = "/bin/bash";
@@ -278,6 +279,7 @@ void spawnShell(int fd)
 
 	ioctl(STDIN_FILENO, TIOCSCTTY, STDIN_FILENO);
 
+	const char* program = alloc_exec ? alloc_exec : "/bin/bash";
 	shell_pid = fork();
 	if (shell_pid == 0)
 	{
@@ -287,7 +289,7 @@ void spawnShell(int fd)
 
 		// In future, we may support spawning something else than Bash
 		// and check the provided shell against /etc/shells
-		execv(alloc_exec ? alloc_exec : "/bin/bash", argv);
+		execv(program, argv);
 
 		rv = errno;
 		write(pipefd[1], &rv, sizeof(rv));
@@ -296,17 +298,13 @@ void spawnShell(int fd)
 		exit(EXIT_FAILURE);
 	}
 
-	if (alloc_exec)
-	{
-		free(alloc_exec);
-		alloc_exec = NULL;
-	}
-
 	// Check that exec succeeded
 	close(pipefd[1]); // close the write end
 	if (read(pipefd[0], &rv, sizeof(rv)) == sizeof(rv))
 	{
-		errno = rv;
+		int status = rv == ENOENT ? 127 : 126; // like a shell
+		dprintf(shellfd[2], "%s: %s\n", program, strerror(rv));
+		write(fd, &status, sizeof(status));
 		goto err;
 	}
 	close(pipefd[0]);
@@ -321,11 +319,18 @@ void spawnShell(int fd)
 		EV_SET(&changes[0], fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
 		EV_SET(&changes[1], shell_pid, EVFILT_PROC, EV_ADD | EV_ENABLE, NOTE_EXIT, 0, NULL);
 
-		if (kevent(kq, changes, 2, NULL, 0, NULL) == -1)
+		if (kevent(kq, changes, 1, NULL, 0, NULL) == -1)
 			goto err;
+		// ESRCH: it has already exited
+		if (kevent(kq, &changes[1], 1, NULL, 0, NULL) == -1)
+		{
+			if (errno != ESRCH)
+				goto err;
+			exited = true;
+		}
 	}
 
-	while (true)
+	while (!exited)
 	{
 		struct kevent ev;
 
@@ -342,6 +347,7 @@ void spawnShell(int fd)
 		if (ev.filter == EVFILT_PROC && (ev.fflags & NOTE_EXIT))
 		{
 			if (DBG) puts("subprocess exit");
+			exited = true;
 			break;
 		}
 		else if (ev.filter == EVFILT_READ)
@@ -390,22 +396,35 @@ void spawnShell(int fd)
 		}
 	}
 
-	// Kill the child process in case it's still running
-	kill(shell_pid, SIGKILL);
+	// The client is gone
+	if (!exited)
+		kill(shell_pid, SIGKILL);
+
+	// Reap the child
+	int wstatus;
+	while (waitpid(shell_pid, &wstatus, 0) != shell_pid)
+	{
+		if (errno != EINTR)
+			goto err;
+	}
+	if (WIFSIGNALED(wstatus))
+	{
+		// Report it like a shell does
+		int signum = WTERMSIG(wstatus);
+		if (signum != SIGINT && signum != SIGPIPE)
+			dprintf(shellfd[2], "%s terminated: %s\n", program, strsignal(signum));
+		wstatus = 128 + signum;
+	}
+	else
+		wstatus = WEXITSTATUS(wstatus);
 
 	// Close shell fds
 	for (int i = 0; i < 3; i++)
 	{
 		if (shellfd[i] != -1)
-			close(shellfd[0]);
+			close(shellfd[i]);
 	}
 
-	// Reap the child
-	int wstatus;
-	if (waitpid(shell_pid, &wstatus, 0) != shell_pid)
-		perror("waitpid");
-	wstatus = WEXITSTATUS(wstatus);
-	
 	// Report exit code back to the client
 	write(fd, &wstatus, sizeof(int));
 
@@ -420,7 +439,7 @@ err:
 	for (int i = 0; i < 3; i++)
 	{
 		if (shellfd[i] != -1)
-			close(shellfd[0]);
+			close(shellfd[i]);
 	}
 
 	if (shell_pid != -1)

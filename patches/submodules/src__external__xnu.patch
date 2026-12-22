@@ -1,0 +1,703 @@
+diff --git a/darling/src/libsystem_kernel/emulation/include/conversion/signal/sigaction.h b/darling/src/libsystem_kernel/emulation/include/conversion/signal/sigaction.h
+index fcba08d..9540e80 100644
+--- a/darling/src/libsystem_kernel/emulation/include/conversion/signal/sigaction.h
++++ b/darling/src/libsystem_kernel/emulation/include/conversion/signal/sigaction.h
+@@ -1,6 +1,8 @@
+ #ifndef DARLING_CONVERSION_SIGNAL_SIGACTION
+ #define DARLING_CONVERSION_SIGNAL_SIGACTION
+ 
++#include <mach/thread_status.h>
++
+ #include <darling/emulation/conversion/signal/duct_signals.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/signal/sigaltstack.h>
+ 
+@@ -62,6 +64,7 @@ struct linux_siginfo
+ 	{
+ 		int _pad[__SI_PAD_SIZE];
+ 		unsigned long si_value;
++		int si_status; // SIGCHLD
+ 	};
+ };
+ 
+@@ -193,16 +196,20 @@ struct bsd_thread_state
+ #endif
+ };
+ 
+-struct bsd_float_state
+-{
+-	// TODO
+-};
++#ifdef __x86_64__
++typedef x86_float_state64_t bsd_float_state_t;
++#else
++typedef x86_float_state32_t bsd_float_state_t;
++#endif
++
++void mcontext_to_float_state(const linux_fpregset_t fx, bsd_float_state_t* s);
++void float_state_to_mcontext(const bsd_float_state_t* s, linux_fpregset_t fx);
+ 
+ struct bsd_mcontext
+ {
+ 	struct bsd_exception_state es;
+ 	struct bsd_thread_state ss;
+-	struct bsd_float_state fs;
++	bsd_float_state_t fs;
+ };
+ 
+ struct bsd_ucontext
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h
+index 0ac40d7..f2ba106 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h
+@@ -1,10 +1,15 @@
+ #ifndef LINUX_SIGACTION_H
+ #define LINUX_SIGACTION_H
+ 
++#include <stdbool.h>
+ #include <darling/emulation/conversion/signal/sigaction.h>
+ 
+ long sys_sigaction(int signum, const struct bsd___sigaction* nsa, struct bsd_sigaction* osa);
+ 
++// Whether SIG_DFL means that the signal is discarded (see sigaction(2)).
++bool sig_ignored_by_default(int linux_signum);
++void sig_update_disposition(int linux_signum);
++
+ extern bsd_sig_handler* sig_handlers[32];
+ extern int sig_flags[32];
+ extern unsigned int sig_masks[32];
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigpending.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigpending.h
+index a77b19b..696afcc 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigpending.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigpending.h
+@@ -3,6 +3,6 @@
+ 
+ #include <darling/emulation/conversion/signal/duct_signals.h>
+ 
+-long sys_sigpending(sigset_t set);
++long sys_sigpending(sigset_t* set);
+ 
+ #endif // LINUX_SIGPENDING_H
+diff --git a/darling/src/libsystem_kernel/emulation/src/conversion/signal/sigaction.c b/darling/src/libsystem_kernel/emulation/src/conversion/signal/sigaction.c
+index bb30b3f..809de28 100644
+--- a/darling/src/libsystem_kernel/emulation/src/conversion/signal/sigaction.c
++++ b/darling/src/libsystem_kernel/emulation/src/conversion/signal/sigaction.c
+@@ -9,6 +9,7 @@
+ extern void* memset(void* dest, int v, __SIZE_TYPE__ len);
+ 
+ void handler_linux_to_bsd(int linux_signum, struct linux_siginfo *info, void *ctxt);
++static int si_code_linux_to_bsd(int bsd_signum, int code);
+ static void mcontext_bsd_to_linux(const struct bsd_mcontext *bm, struct linux_mcontext *lm);
+ static void ucontext_linux_to_bsd(const struct linux_ucontext *lc, struct bsd_ucontext *bc, struct bsd_mcontext *bm);
+ 
+@@ -26,15 +27,22 @@ void handler_linux_to_bsd(int linux_signum, struct linux_siginfo* info, void* ct
+ 		memset(&binfo, 0, sizeof(binfo));
+ 		binfo.si_signo = signum_linux_to_bsd(info->si_signo);
+ 		binfo.si_errno = errno_linux_to_bsd(info->si_errno);
+-		binfo.si_code = info->si_code;
+-		binfo.si_pid = info->si_pid;
+-		binfo.si_uid = info->si_uid;
+-		binfo.si_addr = info->si_addr;
+-		binfo.si_val_ptr = (void*) info->si_value;
+-		
+-		// TODO: The following exist on Linux, but it's a mess to extract them
+-		binfo.si_status = 0;
+-		binfo.si_band = 0;
++		binfo.si_code = si_code_linux_to_bsd(bsd_signum, info->si_code);
++
++		// which of the overlapping fields exist depends on where the signal comes from
++		if (info->si_code > 0 && bsd_signum != SIGCHLD)
++			binfo.si_addr = info->si_addr;
++		else
++		{
++			binfo.si_pid = info->si_pid;
++			binfo.si_uid = info->si_uid;
++			if (bsd_signum != SIGCHLD)
++				binfo.si_val_ptr = (void*) info->si_value;
++			else if (info->si_code == CLD_EXITED)
++				binfo.si_status = info->si_status;
++			else
++				binfo.si_status = signum_linux_to_bsd(info->si_status);
++		}
+ 	}
+ 	
+ 	if (lc != NULL)
+@@ -54,25 +62,21 @@ void handler_linux_to_bsd(int linux_signum, struct linux_siginfo* info, void* ct
+ 	// __simple_printf("Handling signal %d\n", linux_signum);
+ 
+ 	bsd_sig_handler* handler = sig_handlers[linux_signum];
+-	if (sig_flags[linux_signum] & LINUX_SA_RESETHAND)
+-	{
+-		switch (linux_signum)
+-		{
+-			case LINUX_SIGWINCH:
+-			case LINUX_SIGCHLD:
+-			case LINUX_SIGURG:
+-				sig_handlers[linux_signum] = (bsd_sig_handler*) SIG_IGN;
+-				break;
+-			default:
+-				sig_handlers[linux_signum] = NULL; // SIG_DFL
+-		}
+-	}
++	if ((sig_flags[linux_signum] & BSD_SA_RESETHAND) && linux_signum != LINUX_SIGILL && linux_signum != LINUX_SIGTRAP)
++		sig_handlers[linux_signum] = NULL; // SIG_DFL
+ 
+ 	handler(bsd_signum, info ? &binfo : NULL, (lc != NULL) ? &bc : NULL);
+ 
+ 	if (lc != NULL)
+ 	{
+ 		mcontext_bsd_to_linux(bc.uc_mcontext, &lc->uc_mcontext);
++
++		// the handler may change the mask that is restored; keep the signals that Darwin doesn't know
++		linux_sigset_t all, mask;
++		sigset_t bsd_all = ~0u;
++		sigset_bsd_to_linux(&bsd_all, &all);
++		sigset_bsd_to_linux(&bc.uc_sigmask, &mask);
++		lc->uc_sigmask = (lc->uc_sigmask & ~all) | mask;
+ 	}
+ 	
+ 	// __simple_printf("Signal handled\n");
+@@ -86,7 +90,7 @@ static void ucontext_linux_to_bsd(const struct linux_ucontext* lc, struct bsd_uc
+ 	
+ 	sigset_linux_to_bsd(&lc->uc_sigmask, &bc->uc_sigmask);
+ 	
+-	bc->uc_stack.ss_flags = lc->uc_stack.ss_flags;
++	bc->uc_stack.ss_flags = lc->uc_stack.ss_flags & SS_ONSTACK;
+ 	bc->uc_stack.ss_size = lc->uc_stack.ss_size;
+ 	bc->uc_stack.ss_sp = lc->uc_stack.ss_sp;
+ 	
+@@ -94,10 +98,11 @@ static void ucontext_linux_to_bsd(const struct linux_ucontext* lc, struct bsd_uc
+ 	bm->es.cpu = 0;
+ 	bm->es.err = lc->uc_mcontext.gregs.err;
+ #ifdef __x86_64__
+-	bm->es.faultvaddr = lc->uc_mcontext.gregs.rip;
++	bm->es.faultvaddr = lc->uc_mcontext.gregs.cr2;
+ #else
+-	bm->es.faultvaddr = lc->uc_mcontext.gregs.eip;
++	bm->es.faultvaddr = lc->uc_mcontext.cr2;
+ #endif
++	mcontext_to_float_state(lc->uc_mcontext.fpregs, &bm->fs);
+ 	
+ #define copyreg(__name) bm->ss.__name = lc->uc_mcontext.gregs.__name
+ 	
+@@ -123,6 +128,8 @@ static void ucontext_linux_to_bsd(const struct linux_ucontext* lc, struct bsd_uc
+ 
+ static void mcontext_bsd_to_linux(const struct bsd_mcontext* bm, struct linux_mcontext* lm)
+ {
++	float_state_to_mcontext(&bm->fs, lm->fpregs);
++
+ #define copyreg(__name) lm->gregs.__name = bm->ss.__name
+ 
+ #ifdef __x86_64__
+@@ -141,3 +148,35 @@ static void mcontext_bsd_to_linux(const struct bsd_mcontext* bm, struct linux_mc
+ #endif
+ 
+ }
++
++static int si_code_linux_to_bsd(int bsd_signum, int code)
++{
++	// Linux numbers these in a different order; the names are the same
++	static const int ill[] = { 0, ILL_ILLOPC, ILL_ILLOPN, ILL_ILLADR, ILL_ILLTRP, ILL_PRVOPC, ILL_PRVREG, ILL_COPROC, ILL_BADSTK };
++	static const int fpe[] = { 0, FPE_INTDIV, FPE_INTOVF, FPE_FLTDIV, FPE_FLTOVF, FPE_FLTUND, FPE_FLTRES, FPE_FLTINV, FPE_FLTSUB };
++
++	switch (code)
++	{
++		case 0: // SI_USER
++		case -6: // SI_TKILL
++			return SI_USER;
++		case -1:
++			return SI_QUEUE;
++		case -2:
++			return SI_TIMER;
++		case -3:
++			return SI_MESGQ;
++		case -4:
++			return SI_ASYNCIO;
++		case 0x80: // SI_KERNEL
++			return bsd_signum == SIGTRAP ? TRAP_BRKPT : 0;
++	}
++	if (code > 0 && code <= 8)
++	{
++		if (bsd_signum == SIGILL)
++			return ill[code];
++		if (bsd_signum == SIGFPE)
++			return fpe[code];
++	}
++	return code;
++}
+diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c
+index 244be66..19a8577 100644
+--- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c
++++ b/darling/src/libsystem_kernel/emulation/src/linux_premigration/signal/sigexc.c
+@@ -48,14 +48,14 @@ size_t default_sigaltstack_size = SIGEXC_STACK_SIZE;
+ 
+ #if defined(__x86_64__)
+ static void mcontext_to_thread_state(const struct linux_gregset* regs, x86_thread_state64_t* s);
+-static void mcontext_to_float_state(const linux_fpregset_t fx, x86_float_state64_t* s);
++void mcontext_to_float_state(const linux_fpregset_t fx, x86_float_state64_t* s);
+ static void thread_state_to_mcontext(const x86_thread_state64_t* s, struct linux_gregset* regs);
+-static void float_state_to_mcontext(const x86_float_state64_t* s, linux_fpregset_t fx);
++void float_state_to_mcontext(const x86_float_state64_t* s, linux_fpregset_t fx);
+ #elif defined(__i386__)
+ static void mcontext_to_thread_state(const struct linux_gregset* regs, x86_thread_state32_t* s);
+-static void mcontext_to_float_state(const linux_fpregset_t fx, x86_float_state32_t* s);
++void mcontext_to_float_state(const linux_fpregset_t fx, x86_float_state32_t* s);
+ static void thread_state_to_mcontext(const x86_thread_state32_t* s, struct linux_gregset* regs);
+-static void float_state_to_mcontext(const x86_float_state32_t* s, linux_fpregset_t fx);
++void float_state_to_mcontext(const x86_float_state32_t* s, linux_fpregset_t fx);
+ #endif
+ 
+ static void state_from_kernel(struct linux_ucontext* ctxt, const void* tstate, const void* fstate);
+@@ -208,16 +208,13 @@ void darling_sigexc_self(void)
+ 		if (i == LINUX_SIGSTOP || i == LINUX_SIGKILL || i == LINUX_SIGCHLD)
+ 			continue;
+ 
+-		struct linux_sigaction sa;
+-		sa.sa_sigaction = (linux_sig_handler*) sigexc_handler;
+-		sa.sa_mask = 0x7fffffff; // all other standard Unix signals should be blocked while the handler is run
+-		sa.sa_mask |= (1ull << (SIGNAL_SIGEXC_SUSPEND-1));
+-		sa.sa_flags = LINUX_SA_RESTORER | LINUX_SA_SIGINFO | LINUX_SA_RESTART | LINUX_SA_ONSTACK;
+-		sa.sa_restorer = sig_restorer;
++		// ignored signals stay ignored across exec
++		struct linux_sigaction old;
++		if (LINUX_SYSCALL(__NR_rt_sigaction, i, NULL, &old, sizeof(old.sa_mask)) == 0
++				&& old.sa_sigaction == (linux_sig_handler*) XNU_SIG_IGN)
++			sig_handlers[i] = XNU_SIG_IGN;
+ 
+-		LINUX_SYSCALL(__NR_rt_sigaction, i,
+-				&sa, NULL,
+-				sizeof(sa.sa_mask));
++		sig_update_disposition(i);
+ 	}
+ 
+ #if SIGALTSTACK_GUARD
+@@ -279,7 +276,8 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
+ 	kern_printf("sigexc_handler(%d, %p, %p)\n", linux_signum, info, ctxt);
+ 
+ 
+-	if (linux_signum == LINUX_SIGCONT)
++	// the kernel has already continued the process
++	if (linux_signum == LINUX_SIGCONT && !sig_handlers[linux_signum])
+ 		goto out;
+ 
+ 	int bsd_signum = signum_linux_to_bsd(linux_signum);
+@@ -325,11 +323,12 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
+ 		{
+ 			kern_printf("sigexc: will forward signal to app handler (%p)\n", sig_handlers[linux_signum]);
+ 
+-			// Update the signal mask to what the application actually wanted
+-			linux_sigset_t set = sig_masks[linux_signum];
++			// Block what the program asked for in addition to what was already blocked
++			linux_sigset_t set;
++			sigset_bsd_to_linux(&sig_masks[linux_signum], &set);
++			set |= ctxt->uc_sigmask;
+ 
+-			// Keep the current signal blocked, which is the default behavior
+-			if (!(sig_flags[linux_signum] & LINUX_SA_NODEFER))
++			if (!(sig_flags[linux_signum] & BSD_SA_NODEFER))
+ 				set |= (1ull << (linux_signum-1));
+ 
+ 			LINUX_SYSCALL(__NR_rt_sigprocmask, 2 /* LINUX_SIG_SETMASK */,
+@@ -339,19 +338,28 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
+ 		}
+ 		else
+ 		{
+-			if (bsd_signum == SIGTSTP || bsd_signum == SIGSTOP)
++			if (bsd_signum == SIGTSTP || bsd_signum == SIGSTOP || bsd_signum == SIGTTIN)
+ 			{
+-				kern_printf("sigexc: emulating SIGTSTP/SIGSTOP\n");
++				kern_printf("sigexc: emulating stop signals\n");
+ 				LINUX_SYSCALL(__NR_kill, LINUX_SYSCALL0(__NR_getpid), LINUX_SIGSTOP);
+ 			}
+-			else
++			else if (!sig_ignored_by_default(linux_signum))
+ 			{
+ 				kern_printf("sigexc: emulating default signal effects\n");
++
++				switch (bsd_signum)
++				{
++					// these create a core image by default
++					case SIGQUIT: case SIGILL: case SIGTRAP: case SIGABRT: case SIGEMT:
++					case SIGFPE: case SIGBUS: case SIGSEGV: case SIGSYS:
++						dserver_rpc_crash_report(bsd_signum, info->si_code, (uintptr_t)info->si_addr, (uintptr_t)&tstate);
++				}
++
+ 				// Set handler to SIG_DFL
+ 				struct linux_sigaction sa;
+ 				sa.sa_sigaction = (linux_sig_handler*) NULL; // SIG_DFL
+-				sa.sa_mask = 0x7fffffff; // all other standard Unix signals should be blocked while the handler is run
+-				sa.sa_flags = LINUX_SA_RESTORER | LINUX_SA_SIGINFO | LINUX_SA_RESTART | LINUX_SA_ONSTACK;
++				sa.sa_mask = 0;
++				sa.sa_flags = LINUX_SA_RESTORER;
+ 				sa.sa_restorer = sig_restorer;
+ 
+ 				LINUX_SYSCALL(__NR_rt_sigaction, linux_signum,
+@@ -360,6 +368,10 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
+ 
+ 				// Resend signal to self
+ 				LINUX_SYSCALL(__NR_kill, LINUX_SYSCALL0(__NR_getpid), linux_signum);
++
++				// Take it now: the program may have changed its signal mask or be about to fault again
++				linux_sigset_t set = 1ull << (linux_signum-1);
++				LINUX_SYSCALL(__NR_rt_sigprocmask, 1 /* LINUX_SIG_UNBLOCK */, &set, NULL, sizeof(set));
+ 			}
+ 		}
+ 	}
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall.S b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall.S
+index a26ae39..761ef81 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall.S
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall.S
+@@ -7,6 +7,8 @@
+ __darling_bsd_syscall:
+ Lentry_hook:
+ 	.space 13, 0x90
++	cmpq	$600, %rax
++	jae		.no_sys
+ 	movq    ___bsd_syscall_table@GOTPCREL(%rip), %r10
+ 	movq	(%r10,%rax,8), %r10
+ 	test	%r10, %r10
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/execve.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/execve.c
+index e1c4cc4..73cbe8e 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/execve.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/execve.c
+@@ -67,11 +67,12 @@ long sys_execve(const char* fname, const char** argvp, const char** envp)
+ 		return fd;
+ 
+ 	ret = sys_read(fd, shebang, sizeof(shebang));
++	close_internal(fd);
++	if (ret == -EISDIR)
++		return -EACCES;
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	close_internal(fd);
+-
+ 	bool is_script = false;
+ 	bool is_macho = false;
+ 
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/posix_spawn.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/posix_spawn.c
+index dd67573..c16b94c 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/posix_spawn.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/posix_spawn.c
+@@ -1,5 +1,6 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/process/posix_spawn.h>
+ 
++#include <errno.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <sys/spawn.h>
+@@ -25,7 +26,10 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/unistd/setuid.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/unistd/setgid.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/unistd/setpgid.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/unistd/setsid.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/signal/sigaction.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/signal/sigprocmask.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/process/wait4.h>
+ #include <darling/emulation/other/mach/lkm.h>
+ #include <darling/emulation/common/simple.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/process/fork.h>
+@@ -55,7 +59,7 @@ long sys_posix_spawn(int* pid, const char* path, const struct _posix_spawn_args_
+ 
+ 	ret = LINUX_SYSCALL(__NR_pipe2, pipe, LINUX_O_CLOEXEC);
+ 	if (ret < 0)
+-		return ret;
++		return errno_linux_to_bsd(ret);
+ 
+ 	// we don't want to call user atfork callbacks, but we *do* want to call most
+ 	// libsystem atfork callbacks to set up the environment for some of the calls we need
+@@ -79,12 +83,27 @@ no_fork:
+ 				sys_setgid(sys_getgid());
+ 				sys_setuid(sys_getuid());
+ 			}
++			if (desc->attrp->psa_flags & POSIX_SPAWN_SETSID)
++			{
++				ret = sys_setsid();
++				if (ret < 0)
++					goto fail;
++			}
+ 			if (desc->attrp->psa_flags & POSIX_SPAWN_SETPGROUP)
+ 			{
+ 				ret = sys_setpgid(0, desc->attrp->psa_pgroup);
+ 				if (ret != 0)
+ 					goto fail;
+ 			}
++			if (desc->attrp->psa_flags & POSIX_SPAWN_SETSIGDEF)
++			{
++				const struct bsd___sigaction sa = { .sa_sigaction = XNU_SIG_DFL };
++				for (int i = 1; i < NSIG; i++)
++				{
++					if ((desc->attrp->psa_sigdefault & (1u << (i-1))) && i != SIGKILL && i != SIGSTOP)
++						sys_sigaction(i, &sa, NULL);
++				}
++			}
+ 			if (desc->attrp->psa_flags & POSIX_SPAWN_SETSIGMASK)
+ 			{
+ 				ret = sys_sigprocmask(3 /* SIG_SETMASK */, &desc->attrp->psa_sigmask, NULL);
+@@ -357,16 +376,29 @@ fail:
+ 
+ 		if (my_pid < 0)
+ 		{
++			close_internal(pipe[0]);
+ 			ret = my_pid;
+ 			goto out;
+ 		}
+ 
+-		if (pid != NULL)
+-			*pid = my_pid;
++		int count;
++		do
++			count = sys_read_nocancel(pipe[0], &ret, sizeof(ret));
++		while (count == -EINTR);
++		close_internal(pipe[0]);
+ 
+-		if (sys_read(pipe[0], &ret, sizeof(ret)) != sizeof(ret))
++		if (count == sizeof(ret))
++		{
++			// there is no child if we fail, so nobody else reaps it
++			int status;
++			while (sys_wait4_nocancel(my_pid, &status, 0, NULL) == -EINTR);
++		}
++		else
++		{
+ 			ret = 0;
+-		close_internal(pipe[0]);
++			if (pid != NULL)
++				*pid = my_pid;
++		}
+ 	}
+ 
+ out:
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/waitid.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/waitid.c
+index 22bcfdb..b83becb 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/waitid.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/process/waitid.c
+@@ -37,7 +37,8 @@ static void siginfo_linux_to_bsd(const linux_siginfo_t* linux_si, siginfo_t* si)
+ 	si->si_code = linux_si->si_code;
+ 	si->si_pid = linux_si->linux_si_pid;
+ 	si->si_uid = linux_si->linux_si_uid;
+-	si->si_status = linux_si->linux_si_status;
++	si->si_status = (si->si_signo == SIGCHLD && linux_si->si_code != CLD_EXITED)
++		? signum_linux_to_bsd(linux_si->linux_si_status) : linux_si->linux_si_status;
+ 	si->si_addr = linux_si->linux_si_addr;
+ 	si->si_value = linux_si->linux_si_value;
+ 	si->si_band = linux_si->linux_si_band;
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaction.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaction.c
+index 4b6d175..cb73802 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaction.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaction.c
+@@ -22,13 +22,52 @@ static void handler_linux_to_bsd_wrapper(int linux_signum, struct linux_siginfo*
+ 
+ // Libc uses only one trampoline
+ void (*sa_tramp)(void*, int, int, struct bsd_siginfo*, void*) = 0;
+-bsd_sig_handler* sig_handlers[32] = {
+-	[LINUX_SIGWINCH] = (bsd_sig_handler*) SIG_IGN,
+-	[LINUX_SIGURG] = (bsd_sig_handler*) SIG_IGN,
+-};
++bsd_sig_handler* sig_handlers[32];
+ int sig_flags[32];
+ unsigned int sig_masks[32];
+ 
++bool sig_ignored_by_default(int linux_signum)
++{
++	switch (linux_signum)
++	{
++		case LINUX_SIGURG:
++		case LINUX_SIGCONT:
++		case LINUX_SIGCHLD:
++		case LINUX_SIGIO:
++		case LINUX_SIGWINCH:
++		case LINUX_SIGPWR: // SIGINFO
++			return true;
++		default:
++			return false;
++	}
++}
++
++// Points the kernel at sigexc_handler() for every signal that can have an effect. Signals the
++// program ignores are ignored by the kernel as well, because that disposition is kept across
++// exec and doesn't interrupt system calls. Synchronous faults always have to reach darlingserver,
++// which turns them into Mach exceptions.
++void sig_update_disposition(int linux_signum)
++{
++	bsd_sig_handler* handler = sig_handlers[linux_signum];
++	struct linux_sigaction sa;
++	bool sync_fault = linux_signum == LINUX_SIGILL || linux_signum == LINUX_SIGTRAP || linux_signum == LINUX_SIGFPE
++		|| linux_signum == LINUX_SIGBUS || linux_signum == LINUX_SIGSEGV;
++
++	if (handler == XNU_SIG_IGN && !sync_fault)
++		sa.sa_sigaction = (linux_sig_handler*) XNU_SIG_IGN;
++	else
++		sa.sa_sigaction = (linux_sig_handler*) sigexc_handler;
++
++	// all other standard Unix signals are blocked until sigexc_handler() is ready for them
++	sa.sa_mask = 0x7fffffff | (1ull << (SIGNAL_SIGEXC_SUSPEND-1));
++	sa.sa_flags = LINUX_SA_RESTORER | LINUX_SA_SIGINFO | LINUX_SA_ONSTACK;
++	if (handler == XNU_SIG_DFL || handler == XNU_SIG_IGN || (sig_flags[linux_signum] & BSD_SA_RESTART))
++		sa.sa_flags |= LINUX_SA_RESTART;
++	sa.sa_restorer = sig_restorer;
++
++	LINUX_SYSCALL(__NR_rt_sigaction, linux_signum, &sa, NULL, sizeof(sa.sa_mask));
++}
++
+ long sys_sigaction(int signum, const struct bsd___sigaction* nsa, struct bsd_sigaction* osa)
+ {
+ 	int ret, linux_signum;
+@@ -99,79 +138,13 @@ long sys_sigaction(int signum, const struct bsd___sigaction* nsa, struct bsd_sig
+ 		sig_handlers[linux_signum] = nsa->sa_sigaction;
+ 		sig_flags[linux_signum] = nsa->sa_flags;
+ 		sig_masks[linux_signum] = nsa->sa_mask;
+-	}
+-
+-	return 0;
+-}
+-
+-#if 0
+-long sys_sigaction(int signum, const struct bsd___sigaction* nsa, struct bsd_sigaction* osa)
+-{
+-	int ret, linux_signum;
+-	struct linux_sigaction sa, olsa;
+-
+-	linux_signum = signum_bsd_to_linux(signum);
+-	if (linux_signum == 0)
+-	{
+-		// Some software (e.g. Node.js) tries to set up handlers for all signals by
+-		// walking through all signal numbers incrementally. They end up hitting
+-		// signals that don't exist on Linux and then bail out if they receive
+-		// an error.
+-		// Fake that everyting is all right.
+ 
+-		if (osa != NULL)
+-			memset(osa, 0, sizeof(*osa));
+-		
+-		return 0;
+-	}
+-
+-	if (nsa != NULL)
+-	{
+-		sa_tramp = nsa->sa_tramp;
+-		/*if (darling_am_i_ptraced())
+-		{
+-			sa.sa_sigaction = &sigexc_handler;
+-		}
+-		else*/ if (nsa->sa_sigaction != SIG_DFL && nsa->sa_sigaction != SIG_IGN
+-				&& nsa->sa_sigaction != SIG_ERR)
+-		{
+-			sa.sa_sigaction = &handler_linux_to_bsd;
+-		}
+-		else
+-			sa.sa_sigaction = (linux_sig_handler*) nsa->sa_sigaction;
+-
+-		sigset_bsd_to_linux(&nsa->sa_mask, &sa.sa_mask);
+-		sa.sa_flags = sigflags_bsd_to_linux(nsa->sa_flags) | LINUX_SA_RESTORER;
+-		sa.sa_restorer = sig_restorer;
+-	}
+-
+-	ret = LINUX_SYSCALL(__NR_rt_sigaction, linux_signum,
+-			(nsa != NULL) ? &sa : NULL, &olsa,
+-			sizeof(sa.sa_mask));
+-	if (ret < 0)
+-		return errno_linux_to_bsd(ret);
+-
+-	if (osa != NULL)
+-	{
+-		if (olsa.sa_sigaction == handler_linux_to_bsd)
+-			osa->sa_sigaction = sig_handlers[linux_signum];
+-		else // values such as SIG_DFL
+-			osa->sa_sigaction = (bsd_sig_handler*) olsa.sa_sigaction;
+-		sigset_linux_to_bsd(&olsa.sa_mask, &osa->sa_mask);
+-		osa->sa_flags = sigflags_linux_to_bsd(olsa.sa_flags);
+-	}
+-	
+-	if (nsa != NULL && ret >= 0)
+-	{
+-		//  __simple_printf("Saving handler for signal %d: %d\n", linux_signum, nsa->sa_sigaction);
+-		sig_handlers[linux_signum] = nsa->sa_sigaction;
+-		sig_flags[linux_signum] = sa.sa_flags;
+-		sig_masks[linux_signum] = sa.sa_mask;
++		if (linux_signum != LINUX_SIGCHLD && linux_signum != LINUX_SIGTTOU)
++			sig_update_disposition(linux_signum);
+ 	}
+ 
+ 	return 0;
+ }
+-#endif
+ 
+ static void handler_linux_to_bsd_wrapper(int linux_signum, struct linux_siginfo* info, void* ctxt) {
+ 	dserver_rpc_interrupt_enter();
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaltstack.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaltstack.c
+index 2af4f1b..04504e6 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaltstack.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaltstack.c
+@@ -1,3 +1,4 @@
++#include <sys/signal.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/signal/sigaltstack.h>
+ 
+ #include <stddef.h>
+@@ -6,6 +7,8 @@
+ #include <darling/emulation/conversion/errno.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ 
++#define LINUX_SS_DISABLE 2
++
+ long sys_sigaltstack(const struct bsd_stack* ss, struct bsd_stack* oss)
+ {
+ 	int ret;
+@@ -14,7 +17,7 @@ long sys_sigaltstack(const struct bsd_stack* ss, struct bsd_stack* oss)
+ 	if (ss != NULL)
+ 	{
+ 		lss.ss_sp = ss->ss_sp;
+-		lss.ss_flags = ss->ss_flags;
++		lss.ss_flags = (ss->ss_flags & SS_DISABLE) ? LINUX_SS_DISABLE : 0;
+ 		lss.ss_size = ss->ss_size;
+ 	}
+ 
+@@ -25,7 +28,7 @@ long sys_sigaltstack(const struct bsd_stack* ss, struct bsd_stack* oss)
+ 	if (oss != NULL)
+ 	{
+ 		oss->ss_sp = loss.ss_sp;
+-		oss->ss_flags = loss.ss_flags;
++		oss->ss_flags = ((loss.ss_flags & LINUX_SS_DISABLE) ? SS_DISABLE : 0) | (loss.ss_flags & SS_ONSTACK);
+ 		oss->ss_size = loss.ss_size;
+ 	}
+ 	return 0;
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigpending.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigpending.c
+index 3c7f13e..875afbb 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigpending.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigpending.c
+@@ -7,17 +7,17 @@
+ #include <darling/emulation/conversion/signal/duct_signals.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ 
+-long sys_sigpending(sigset_t set)
++long sys_sigpending(sigset_t* set)
+ {
+ 	linux_sigset_t set_linux;
+ 	int ret;
+ 
+-	sigset_bsd_to_linux(&set, &set_linux);
+-
+-	ret = LINUX_SYSCALL(__NR_rt_sigpending, &set_linux, 8);
++	ret = LINUX_SYSCALL(__NR_rt_sigpending, &set_linux, sizeof(set_linux));
+ 
+ 	if (ret < 0)
+-		ret = errno_linux_to_bsd(ret);
++		return errno_linux_to_bsd(ret);
++
++	sigset_linux_to_bsd(&set_linux, set);
+ 
+-	return ret;
++	return 0;
+ }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall.S b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall.S
+index b02d447..f8eebc1 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall.S
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/mach_syscall.S
+@@ -11,6 +11,8 @@ __darling_mach_syscall:
+ Lpositive:
+ Lentry_hook:
+ 	.space 13, 0x90
++	cmpq	$128, %rax
++	jae		.no_sys
+ 	movq    ___mach_syscall_table@GOTPCREL(%rip), %r10
+ 	movq	(%r10,%rax,8), %r10
+ 	test	%r10, %r10
