@@ -93,6 +93,7 @@ cmake-build-*
 !/tests/compat/logic-pro/build/
 !/tests/compat/logic-pro/diagnostics/
 !/tests/compat/logic-pro/harness/
+!/tests/compat/logic-pro/guest-gates/
 !/tests/compat/logic-pro/evidence/
 !/tests/compat/logic-pro/workloads/
 !/tests/compat/logic-pro/workloads/**
