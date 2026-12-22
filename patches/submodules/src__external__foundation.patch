@@ -1,3 +1,240 @@
+diff --git a/include/Foundation/NSLayoutAnchor.h b/include/Foundation/NSLayoutAnchor.h
+index 2d20363..c1dd801 100644
+--- a/include/Foundation/NSLayoutAnchor.h
++++ b/include/Foundation/NSLayoutAnchor.h
+@@ -1,7 +1,7 @@
+ /*
+  This file is part of Darling.
+ 
+- Copyright (C) 2025 Darling Developers
++ Copyright (C) 2026 Lubos Dolezel
+ 
+  Darling is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+@@ -17,10 +17,101 @@
+  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+-#import <Foundation/Foundation.h>
++#import <Foundation/NSArray.h>
++#import <Foundation/NSLayoutConstraint.h>
++
++NS_ASSUME_NONNULL_BEGIN
++
++@interface NSLayoutAnchor<AnchorType> : NSObject <NSCopying, NSCoding> {
++    id _item;
++    NSLayoutAttribute _attribute;
++    CGFloat _offset;
++    // The distance between two anchors is a dimension too.
++    NSLayoutAnchor *_from, *_to;
++}
++
++- (NSLayoutConstraint *) constraintEqualToAnchor:
++        (NSLayoutAnchor<AnchorType> *) anchor;
++- (NSLayoutConstraint *) constraintGreaterThanOrEqualToAnchor:
++        (NSLayoutAnchor<AnchorType> *) anchor;
++- (NSLayoutConstraint *) constraintLessThanOrEqualToAnchor:
++        (NSLayoutAnchor<AnchorType> *) anchor;
++- (NSLayoutConstraint *) constraintEqualToAnchor:
++                                 (NSLayoutAnchor<AnchorType> *) anchor
++                                        constant: (CGFloat) constant;
++- (NSLayoutConstraint *) constraintGreaterThanOrEqualToAnchor:
++                                 (NSLayoutAnchor<AnchorType> *) anchor
++                                                     constant: (CGFloat) constant;
++- (NSLayoutConstraint *) constraintLessThanOrEqualToAnchor:
++                                 (NSLayoutAnchor<AnchorType> *) anchor
++                                                  constant: (CGFloat) constant;
++
++@property(readonly, copy) NSString *name;
++@property(readonly, nullable, assign) id item;
++@property(readonly) BOOL hasAmbiguousLayout;
++@property(readonly) NSArray<NSLayoutConstraint *> *constraintsAffectingLayout;
+ 
+-@interface NSLayoutAnchor : NSObject
+ @end
+ 
+-@interface NSLayoutDimension : NSLayoutAnchor
++@interface NSLayoutXAxisAnchor : NSLayoutAnchor <NSLayoutXAxisAnchor *>
++- (NSLayoutDimension *) anchorWithOffsetToAnchor:
++        (NSLayoutXAxisAnchor *) otherAnchor;
++- (NSLayoutConstraint *)
++        constraintEqualToSystemSpacingAfterAnchor: (NSLayoutXAxisAnchor *) anchor
++                                       multiplier: (CGFloat) multiplier;
++- (NSLayoutConstraint *)
++        constraintGreaterThanOrEqualToSystemSpacingAfterAnchor:
++                (NSLayoutXAxisAnchor *) anchor
++                                                    multiplier:
++                                                            (CGFloat) multiplier;
++- (NSLayoutConstraint *)
++        constraintLessThanOrEqualToSystemSpacingAfterAnchor:
++                (NSLayoutXAxisAnchor *) anchor
++                                                 multiplier: (CGFloat) multiplier;
+ @end
++
++@interface NSLayoutYAxisAnchor : NSLayoutAnchor <NSLayoutYAxisAnchor *>
++- (NSLayoutDimension *) anchorWithOffsetToAnchor:
++        (NSLayoutYAxisAnchor *) otherAnchor;
++- (NSLayoutConstraint *)
++        constraintEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor
++                                       multiplier: (CGFloat) multiplier;
++- (NSLayoutConstraint *)
++        constraintGreaterThanOrEqualToSystemSpacingBelowAnchor:
++                (NSLayoutYAxisAnchor *) anchor
++                                                    multiplier:
++                                                            (CGFloat) multiplier;
++- (NSLayoutConstraint *)
++        constraintLessThanOrEqualToSystemSpacingBelowAnchor:
++                (NSLayoutYAxisAnchor *) anchor
++                                                 multiplier: (CGFloat) multiplier;
++@end
++
++@interface NSLayoutDimension : NSLayoutAnchor <NSLayoutDimension *>
++- (NSLayoutConstraint *) constraintEqualToConstant: (CGFloat) constant;
++- (NSLayoutConstraint *) constraintGreaterThanOrEqualToConstant:
++        (CGFloat) constant;
++- (NSLayoutConstraint *) constraintLessThanOrEqualToConstant:
++        (CGFloat) constant;
++- (NSLayoutConstraint *) constraintEqualToAnchor: (NSLayoutDimension *) anchor
++                                      multiplier: (CGFloat) multiplier;
++- (NSLayoutConstraint *)
++        constraintGreaterThanOrEqualToAnchor: (NSLayoutDimension *) anchor
++                                  multiplier: (CGFloat) multiplier;
++- (NSLayoutConstraint *)
++        constraintLessThanOrEqualToAnchor: (NSLayoutDimension *) anchor
++                               multiplier: (CGFloat) multiplier;
++- (NSLayoutConstraint *) constraintEqualToAnchor: (NSLayoutDimension *) anchor
++                                      multiplier: (CGFloat) multiplier
++                                        constant: (CGFloat) constant;
++- (NSLayoutConstraint *)
++        constraintGreaterThanOrEqualToAnchor: (NSLayoutDimension *) anchor
++                                  multiplier: (CGFloat) multiplier
++                                    constant: (CGFloat) constant;
++- (NSLayoutConstraint *)
++        constraintLessThanOrEqualToAnchor: (NSLayoutDimension *) anchor
++                               multiplier: (CGFloat) multiplier
++                                 constant: (CGFloat) constant;
++@end
++
++NS_ASSUME_NONNULL_END
+diff --git a/include/Foundation/NSLayoutConstraint.h b/include/Foundation/NSLayoutConstraint.h
+index 4ea7d67..b24514a 100644
+--- a/include/Foundation/NSLayoutConstraint.h
++++ b/include/Foundation/NSLayoutConstraint.h
+@@ -1,5 +1,113 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <CoreGraphics/CoreGraphics.h>
+ #import <Foundation/NSObject.h>
+ 
+-@interface NSLayoutConstraint : NSObject
++@class NSArray, NSDictionary, NSString;
++@class NSLayoutAnchor, NSLayoutDimension, NSLayoutXAxisAnchor,
++        NSLayoutYAxisAnchor;
++
++typedef float NSLayoutPriority;
++
++typedef NS_ENUM(NSInteger, NSLayoutRelation) {
++    NSLayoutRelationLessThanOrEqual = -1,
++    NSLayoutRelationEqual = 0,
++    NSLayoutRelationGreaterThanOrEqual = 1,
++};
++
++typedef NS_ENUM(NSInteger, NSLayoutAttribute) {
++    NSLayoutAttributeNotAnAttribute = 0,
++    NSLayoutAttributeLeft = 1,
++    NSLayoutAttributeRight,
++    NSLayoutAttributeTop,
++    NSLayoutAttributeBottom,
++    NSLayoutAttributeLeading,
++    NSLayoutAttributeTrailing,
++    NSLayoutAttributeWidth,
++    NSLayoutAttributeHeight,
++    NSLayoutAttributeCenterX,
++    NSLayoutAttributeCenterY,
++    NSLayoutAttributeLastBaseline,
++    NSLayoutAttributeBaseline = NSLayoutAttributeLastBaseline,
++    NSLayoutAttributeFirstBaseline,
++};
++
++typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
++    NSLayoutFormatAlignAllLeft = 1 << NSLayoutAttributeLeft,
++    NSLayoutFormatAlignAllRight = 1 << NSLayoutAttributeRight,
++    NSLayoutFormatAlignAllTop = 1 << NSLayoutAttributeTop,
++    NSLayoutFormatAlignAllBottom = 1 << NSLayoutAttributeBottom,
++    NSLayoutFormatAlignAllLeading = 1 << NSLayoutAttributeLeading,
++    NSLayoutFormatAlignAllTrailing = 1 << NSLayoutAttributeTrailing,
++    NSLayoutFormatAlignAllCenterX = 1 << NSLayoutAttributeCenterX,
++    NSLayoutFormatAlignAllCenterY = 1 << NSLayoutAttributeCenterY,
++    NSLayoutFormatAlignAllLastBaseline = 1 << NSLayoutAttributeLastBaseline,
++    NSLayoutFormatAlignAllBaseline = NSLayoutFormatAlignAllLastBaseline,
++    NSLayoutFormatAlignAllFirstBaseline = 1 << NSLayoutAttributeFirstBaseline,
++    NSLayoutFormatAlignmentMask = 0xFFFF,
++    NSLayoutFormatDirectionLeadingToTrailing = 0 << 16,
++    NSLayoutFormatDirectionLeftToRight = 1 << 16,
++    NSLayoutFormatDirectionRightToLeft = 2 << 16,
++    NSLayoutFormatDirectionMask = 0x3 << 16,
++};
++
++@interface NSLayoutConstraint : NSObject <NSCoding> {
++    id _firstItem, _secondItem; // not retained
++    NSLayoutAttribute _firstAttribute, _secondAttribute;
++    NSLayoutRelation _relation;
++    CGFloat _multiplier, _constant;
++    NSLayoutPriority _priority;
++    NSString *_identifier;
++    BOOL _shouldBeArchived;
++    id _holder; // the view that has us; not retained
++    NSLayoutAnchor *_firstDistance, *_secondDistance;
++    BOOL _isBroken;
++}
++
+++ (NSArray *)
++        constraintsWithVisualFormat: (NSString *) format
++                            options: (NSLayoutFormatOptions) options
++                            metrics: (NSDictionary *) metrics
++                              views: (NSDictionary *) views;
+++ (instancetype) constraintWithItem: (id) first
++                          attribute: (NSLayoutAttribute) firstAttribute
++                          relatedBy: (NSLayoutRelation) relation
++                             toItem: (id) second
++                          attribute: (NSLayoutAttribute) secondAttribute
++                         multiplier: (CGFloat) multiplier
++                           constant: (CGFloat) constant;
+++ (void) activateConstraints: (NSArray *) constraints;
+++ (void) deactivateConstraints: (NSArray *) constraints;
++
++@property NSLayoutPriority priority;
++@property BOOL shouldBeArchived;
++@property(readonly, assign) id firstItem;
++@property(readonly, assign) id secondItem;
++@property(readonly) NSLayoutAttribute firstAttribute;
++@property(readonly) NSLayoutAttribute secondAttribute;
++@property(readonly, copy) NSLayoutAnchor *firstAnchor;
++@property(readonly, copy) NSLayoutAnchor *secondAnchor;
++@property(readonly) NSLayoutRelation relation;
++@property(readonly) CGFloat multiplier;
++@property CGFloat constant;
++@property(getter=isActive) BOOL active;
++@property(copy) NSString *identifier;
+ 
+ @end
 diff --git a/src/NSGeometry.m b/src/NSGeometry.m
 index 8975e57..118b464 100644
 --- a/src/NSGeometry.m
@@ -68,3 +305,1095 @@ index 8975e57..118b464 100644
  void NSDivideRect(NSRect aRect, NSRect *slice, NSRect *remainder, CGFloat amount, NSRectEdge edge)
  {
  	static NSRect sRect;
+diff --git a/src/NSLayoutAnchor.m b/src/NSLayoutAnchor.m
+index 2314f57..9d0da09 100644
+--- a/src/NSLayoutAnchor.m
++++ b/src/NSLayoutAnchor.m
+@@ -1,7 +1,7 @@
+ /*
+  This file is part of Darling.
+ 
+- Copyright (C) 2025 Darling Developers
++ Copyright (C) 2026 Lubos Dolezel
+ 
+  Darling is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+@@ -17,30 +17,333 @@
+  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+-#import <Foundation/NSLayoutAnchor.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
++#import "NSLayoutInternal.h"
+ 
+ @implementation NSLayoutAnchor
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+++ (instancetype) _anchorWithItem: (id) item
++                       attribute: (NSLayoutAttribute) attribute
++{
++    static Class classes[4];
++    if (classes[NSLayoutAttributeKindHorizontal] == Nil) {
++        classes[NSLayoutAttributeKindDimension] = [NSLayoutDimension class];
++        classes[NSLayoutAttributeKindVertical] = [NSLayoutYAxisAnchor class];
++        classes[NSLayoutAttributeKindHorizontal] = [NSLayoutXAxisAnchor class];
++    }
++    NSLayoutAnchor *result =
++            [[classes[NSLayoutKindOfAttribute(attribute)] new] autorelease];
++    result->_item = item;
++    result->_attribute = attribute;
++    return result;
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (void) dealloc {
++    [_from release];
++    [_to release];
++    [super dealloc];
++}
++
++- (id) copyWithZone: (NSZone *) zone {
++    return [self retain];
++}
++
++- (instancetype) initWithCoder: (NSCoder *) coder {
++    if ((self = [super init]) != nil) {
++        _item = [coder decodeObjectForKey: @"NSItem"];
++        _attribute = [coder decodeIntegerForKey: @"NSAttribute"];
++        _from = [[coder decodeObjectForKey: @"NSFrom"] retain];
++        _to = [[coder decodeObjectForKey: @"NSTo"] retain];
++    }
++    return self;
++}
++
++- (void) encodeWithCoder: (NSCoder *) coder {
++    [coder encodeConditionalObject: _item forKey: @"NSItem"];
++    [coder encodeInteger: _attribute forKey: @"NSAttribute"];
++    [coder encodeObject: _from forKey: @"NSFrom"];
++    [coder encodeObject: _to forKey: @"NSTo"];
++}
++
++- (NSLayoutAttribute) _attribute {
++    return _attribute;
++}
++
++- (NSLayoutAnchor *) _from {
++    return _from;
++}
++
++- (NSLayoutAnchor *) _to {
++    return _to;
++}
++
++- (id) item {
++    return _item;
++}
++
++- (NSString *) name {
++    return _from != nil ? @"distance" : NSLayoutNameOfAttribute(_attribute);
++}
++
++- (BOOL) isEqual: (id) other {
++    if (![other isKindOfClass: [NSLayoutAnchor class]])
++        return NO;
++    NSLayoutAnchor *anchor = other;
++    return _item == anchor->_item && _attribute == anchor->_attribute &&
++           (_from == anchor->_from || [_from isEqual: anchor->_from]) &&
++           (_to == anchor->_to || [_to isEqual: anchor->_to]);
++}
++
++- (NSUInteger) hash {
++    return (NSUInteger) _item / 16 * 13 + _attribute + [_from hash] * 3;
++}
++
++- (NSString *) description {
++    if (_from != nil)
++        return [NSString stringWithFormat: @"(%@ to %@)", _from, _to];
++    return [NSString stringWithFormat: @"%@:%p.%@", [_item class], _item,
++                                       NSLayoutNameOfAttribute(_attribute)];
++}
++
++- (NSLayoutConstraint *) _relate: (NSLayoutRelation) relation
++                              to: (NSLayoutAnchor *) other
++                      multiplier: (CGFloat) multiplier
++                        constant: (CGFloat) constant
++{
++    if (other != nil && ![other isKindOfClass: [NSLayoutAnchor class]])
++        [NSException raise: NSInvalidArgumentException
++                    format: @"%@ is not an anchor", other];
++    if (_from != nil || [other _from] != nil) {
++        if (![other isKindOfClass: [NSLayoutDimension class]] && other != nil)
++            [NSException raise: NSInvalidArgumentException
++                        format: @"%@ is not a dimension", other];
++        NSLayoutConstraint *result = [NSLayoutConstraint
++                constraintWithItem: _from != nil ? [_from item] : _item
++                         attribute: _from != nil ? NSLayoutAttributeWidth
++                                                 : _attribute
++                         relatedBy: relation
++                            toItem: other == nil ? nil
++                                    : [other _from] != nil ? [[other _from] item]
++                                                           : [other item]
++                         attribute: other == nil
++                                            ? NSLayoutAttributeNotAnAttribute
++                                    : [other _from] != nil
++                                            ? NSLayoutAttributeWidth
++                                            : [other _attribute]
++                        multiplier: multiplier
++                          constant: constant];
++        [result _setFirstDistance: _from != nil ? self : nil
++                   secondDistance: [other _from] != nil ? other : nil];
++        return result;
++    }
++    return [NSLayoutConstraint
++            constraintWithItem: _item
++                     attribute: _attribute
++                     relatedBy: relation
++                        toItem: [other item]
++                     attribute: other == nil ? NSLayoutAttributeNotAnAttribute
++                                             : [other _attribute]
++                    multiplier: multiplier
++                      constant: constant];
++}
++
++static NSLayoutConstraint *relate(NSLayoutAnchor *self,
++                                  NSLayoutRelation relation,
++                                  NSLayoutAnchor *other, CGFloat constant)
++{
++    if (other == nil)
++        [NSException raise: NSInvalidArgumentException
++                    format: @"The anchor to relate %@ to is nil", self];
++    return [self _relate: relation to: other multiplier: 1 constant: constant];
++}
++
++- (NSLayoutConstraint *) constraintEqualToAnchor: (NSLayoutAnchor *) anchor {
++    return relate(self, NSLayoutRelationEqual, anchor, 0);
++}
++
++- (NSLayoutConstraint *) constraintGreaterThanOrEqualToAnchor:
++        (NSLayoutAnchor *) anchor
++{
++    return relate(self, NSLayoutRelationGreaterThanOrEqual, anchor, 0);
++}
++
++- (NSLayoutConstraint *) constraintLessThanOrEqualToAnchor:
++        (NSLayoutAnchor *) anchor
++{
++    return relate(self, NSLayoutRelationLessThanOrEqual, anchor, 0);
++}
++
++- (NSLayoutConstraint *) constraintEqualToAnchor: (NSLayoutAnchor *) anchor
++                                        constant: (CGFloat) constant
++{
++    return relate(self, NSLayoutRelationEqual, anchor, constant);
++}
++
++- (NSLayoutConstraint *) constraintGreaterThanOrEqualToAnchor:
++                                 (NSLayoutAnchor *) anchor
++                                                     constant: (CGFloat) constant
++{
++    return relate(self, NSLayoutRelationGreaterThanOrEqual, anchor, constant);
++}
++
++- (NSLayoutConstraint *) constraintLessThanOrEqualToAnchor:
++                                 (NSLayoutAnchor *) anchor
++                                                  constant: (CGFloat) constant
++{
++    return relate(self, NSLayoutRelationLessThanOrEqual, anchor, constant);
++}
++
++- (BOOL) hasAmbiguousLayout {
++    return [_item hasAmbiguousLayout];
++}
++
++- (NSArray *) constraintsAffectingLayout {
++    NSMutableArray *result = [NSMutableArray array];
++    for (int orientation = 0; orientation < 2; orientation++)
++        for (NSLayoutConstraint *constraint in
++             [_item constraintsAffectingLayoutForOrientation: orientation])
++            if (([constraint firstItem] == _item &&
++                 [constraint firstAttribute] == _attribute) ||
++                ([constraint secondItem] == _item &&
++                 [constraint secondAttribute] == _attribute))
++                [result addObject: constraint];
++    return result;
++}
++
++- (NSLayoutDimension *) _distanceTo: (NSLayoutAnchor *) other {
++    NSLayoutAnchor *result = [[NSLayoutDimension new] autorelease];
++    result->_from = [self retain];
++    result->_to = [other retain];
++    return (NSLayoutDimension *) result;
++}
++
++- (NSLayoutConstraint *) _relate: (NSLayoutRelation) relation
++                   toSpaceAfter: (NSLayoutAnchor *) other
++                     multiplier: (CGFloat) multiplier
++{
++    if (other == nil)
++        [NSException raise: NSInvalidArgumentException
++                    format: @"The anchor to relate %@ to is nil", self];
++    id one = NSLayoutViewOfItem(_item), two = NSLayoutViewOfItem([other item]);
++    CGFloat space = [one isDescendantOf: two] || [two isDescendantOf: one]
++                            ? NSLayoutSuperviewSpacing
++                            : NSLayoutSiblingSpacing;
++    return [self _relate: relation
++                      to: other
++              multiplier: 1
++                constant: space * multiplier];
+ }
+ 
+ @end
+ 
+-@implementation NSLayoutDimension
++@implementation NSLayoutXAxisAnchor
++
++- (NSLayoutDimension *) anchorWithOffsetToAnchor: (NSLayoutXAxisAnchor *) other {
++    return [self _distanceTo: other];
++}
++
++- (NSLayoutConstraint *)
++        constraintEqualToSystemSpacingAfterAnchor: (NSLayoutXAxisAnchor *) anchor
++                                       multiplier: (CGFloat) multiplier
++{
++    return [self _relate: NSLayoutRelationEqual
++            toSpaceAfter: anchor
++              multiplier: multiplier];
++}
++
++- (NSLayoutConstraint *)
++        constraintGreaterThanOrEqualToSystemSpacingAfterAnchor:
++                (NSLayoutXAxisAnchor *) anchor
++                                                    multiplier:
++                                                            (CGFloat) multiplier
++{
++    return [self _relate: NSLayoutRelationGreaterThanOrEqual
++            toSpaceAfter: anchor
++              multiplier: multiplier];
++}
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
++- (NSLayoutConstraint *)
++        constraintLessThanOrEqualToSystemSpacingAfterAnchor:
++                (NSLayoutXAxisAnchor *) anchor
++                                                 multiplier: (CGFloat) multiplier
++{
++    return [self _relate: NSLayoutRelationLessThanOrEqual
++            toSpaceAfter: anchor
++              multiplier: multiplier];
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++@end
++
++@implementation NSLayoutYAxisAnchor
++
++- (NSLayoutDimension *) anchorWithOffsetToAnchor: (NSLayoutYAxisAnchor *) other {
++    return [self _distanceTo: other];
+ }
+ 
++- (NSLayoutConstraint *)
++        constraintEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor
++                                       multiplier: (CGFloat) multiplier
++{
++    return [self _relate: NSLayoutRelationEqual
++            toSpaceAfter: anchor
++              multiplier: multiplier];
++}
++
++- (NSLayoutConstraint *)
++        constraintGreaterThanOrEqualToSystemSpacingBelowAnchor:
++                (NSLayoutYAxisAnchor *) anchor
++                                                    multiplier:
++                                                            (CGFloat) multiplier
++{
++    return [self _relate: NSLayoutRelationGreaterThanOrEqual
++            toSpaceAfter: anchor
++              multiplier: multiplier];
++}
++
++- (NSLayoutConstraint *)
++        constraintLessThanOrEqualToSystemSpacingBelowAnchor:
++                (NSLayoutYAxisAnchor *) anchor
++                                                 multiplier: (CGFloat) multiplier
++{
++    return [self _relate: NSLayoutRelationLessThanOrEqual
++            toSpaceAfter: anchor
++              multiplier: multiplier];
++}
++
++@end
++
++@implementation NSLayoutDimension
++
++#define DIMENSION_METHODS(prefix, relation)                                    \
++    -(NSLayoutConstraint *) prefix##ToConstant: (CGFloat) constant {           \
++        return [self _relate: relation                                         \
++                          to: nil                                              \
++                  multiplier: 0                                                \
++                    constant: constant];                                       \
++    }                                                                          \
++    -(NSLayoutConstraint *) prefix##ToAnchor: (NSLayoutDimension *) anchor     \
++                                  multiplier: (CGFloat) multiplier             \
++    {                                                                          \
++        return [self prefix##ToAnchor: anchor                                  \
++                           multiplier: multiplier                              \
++                             constant: 0];                                     \
++    }                                                                          \
++    -(NSLayoutConstraint *) prefix##ToAnchor: (NSLayoutDimension *) anchor     \
++                                  multiplier: (CGFloat) multiplier             \
++                                    constant: (CGFloat) constant               \
++    {                                                                          \
++        if (anchor == nil)                                                     \
++            [NSException raise: NSInvalidArgumentException                     \
++                        format: @"The anchor to relate %@ to is nil", self];   \
++        return [self _relate: relation                                         \
++                          to: anchor                                           \
++                  multiplier: multiplier                                       \
++                    constant: constant];                                       \
++    }
++
++DIMENSION_METHODS(constraintEqual, NSLayoutRelationEqual)
++DIMENSION_METHODS(constraintGreaterThanOrEqual,
++                  NSLayoutRelationGreaterThanOrEqual)
++DIMENSION_METHODS(constraintLessThanOrEqual, NSLayoutRelationLessThanOrEqual)
++
+ @end
++
+diff --git a/src/NSLayoutConstraint.m b/src/NSLayoutConstraint.m
+index 0b338de..c4e2a58 100644
+--- a/src/NSLayoutConstraint.m
++++ b/src/NSLayoutConstraint.m
+@@ -1,7 +1,7 @@
+ /*
+  This file is part of Darling.
+ 
+- Copyright (C) 2019 Lubos Dolezel
++ Copyright (C) 2026 Lubos Dolezel
+ 
+  Darling is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+@@ -17,25 +17,631 @@
+  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+-#import <Foundation/NSLayoutConstraint.h>
+-#import <Foundation/NSMethodSignature.h>
+-#import <Foundation/NSInvocation.h>
++#import "NSLayoutInternal.h"
+ 
+-#warning TODO: $ld$hide$os 10.4 through 10.7, also METACLASS
++NSString *NSLayoutNameOfAttribute(NSLayoutAttribute attribute) {
++    static NSString *const names[] = {
++            @"",      @"left",    @"right",   @"top",          @"bottom",
++            @"leading", @"trailing", @"width", @"height", @"centerX",
++            @"centerY", @"lastBaseline", @"firstBaseline"};
++    return attribute >= 0 && attribute <= NSLayoutAttributeFirstBaseline
++                   ? names[attribute]
++                   : @"?";
++}
++
++NSLayoutAttributeKind NSLayoutKindOfAttribute(NSLayoutAttribute attribute) {
++    switch (attribute) {
++    case NSLayoutAttributeLeft:
++    case NSLayoutAttributeRight:
++    case NSLayoutAttributeLeading:
++    case NSLayoutAttributeTrailing:
++    case NSLayoutAttributeCenterX:
++        return NSLayoutAttributeKindHorizontal;
++    case NSLayoutAttributeTop:
++    case NSLayoutAttributeBottom:
++    case NSLayoutAttributeCenterY:
++    case NSLayoutAttributeLastBaseline:
++    case NSLayoutAttributeFirstBaseline:
++        return NSLayoutAttributeKindVertical;
++    case NSLayoutAttributeWidth:
++    case NSLayoutAttributeHeight:
++        return NSLayoutAttributeKindDimension;
++    default:
++        return NSLayoutAttributeKindNothing;
++    }
++}
+ 
+ @implementation NSLayoutConstraint
+ 
+-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {
+-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+++ (instancetype) constraintWithItem: (id) first
++                          attribute: (NSLayoutAttribute) firstAttribute
++                          relatedBy: (NSLayoutRelation) relation
++                             toItem: (id) second
++                          attribute: (NSLayoutAttribute) secondAttribute
++                         multiplier: (CGFloat) multiplier
++                           constant: (CGFloat) constant
++{
++    int firstKind = NSLayoutKindOfAttribute(firstAttribute);
++    int secondKind = NSLayoutKindOfAttribute(secondAttribute);
++
++    if (first == nil || firstKind == NSLayoutAttributeKindNothing)
++        [NSException raise: NSInvalidArgumentException
++                    format: @"A constraint needs a first item and attribute"];
++    if ((second == nil) != (secondKind == NSLayoutAttributeKindNothing) && second == nil)
++        [NSException raise: NSInvalidArgumentException
++                    format: @"A constraint with the attribute %@ of a second "
++                            @"item needs that item",
++                            NSLayoutNameOfAttribute(secondAttribute)];
++    if (secondKind == NSLayoutAttributeKindNothing ? firstKind != NSLayoutAttributeKindDimension
++                              : firstKind != secondKind)
++        [NSException raise: NSInvalidArgumentException
++                    format: @"A constraint cannot relate %@ to %@",
++                            NSLayoutNameOfAttribute(firstAttribute),
++                            secondKind == NSLayoutAttributeKindNothing
++                                    ? @"a constant"
++                                    : NSLayoutNameOfAttribute(secondAttribute)];
++    if (!isfinite(multiplier) || !isfinite(constant))
++        [NSException raise: NSInvalidArgumentException
++                    format: @"A constraint needs finite numbers"];
++
++    NSLayoutConstraint *result = [[self new] autorelease];
++    result->_firstItem = first;
++    result->_firstAttribute = firstAttribute;
++    result->_relation = relation;
++    result->_secondItem = secondKind == NSLayoutAttributeKindNothing ? nil : second;
++    result->_secondAttribute = secondAttribute;
++    result->_multiplier = multiplier;
++    result->_constant = constant;
++    return result;
++}
++
++- (instancetype) init {
++    if ((self = [super init]) != nil) {
++        _priority = NSLayoutPriorityRequired;
++        _multiplier = 1;
++    }
++    return self;
++}
++
++- (void) dealloc {
++    [_identifier release];
++    [_firstDistance release];
++    [_secondDistance release];
++    [super dealloc];
+ }
+ 
+-- (id)initWithCoder:(NSCoder *)coder {
+-    NSLog(@"Stub called: initWithCoder in NSLayoutConstraint");
++- (instancetype) initWithCoder: (NSCoder *) coder {
++    if ((self = [self init]) == nil)
++        return nil;
++    _firstItem = [coder decodeObjectForKey: @"NSFirstItem"];
++    _secondItem = [coder decodeObjectForKey: @"NSSecondItem"];
++    // The second generation of keys has what older systems do not know.
++    _firstAttribute = [coder containsValueForKey: @"NSFirstAttributeV2"]
++                              ? [coder decodeIntegerForKey: @"NSFirstAttributeV2"]
++                              : [coder decodeIntegerForKey: @"NSFirstAttribute"];
++    _secondAttribute =
++            [coder containsValueForKey: @"NSSecondAttributeV2"]
++                    ? [coder decodeIntegerForKey: @"NSSecondAttributeV2"]
++                    : [coder decodeIntegerForKey: @"NSSecondAttribute"];
++    _relation = [coder decodeIntegerForKey: @"NSRelation"];
++    if ([coder containsValueForKey: @"NSMultiplier"])
++        _multiplier = [coder decodeDoubleForKey: @"NSMultiplier"];
++    if ([coder containsValueForKey: @"NSConstantV2"])
++        _constant = [coder decodeDoubleForKey: @"NSConstantV2"];
++    else if ([coder containsValueForKey: @"NSConstant"])
++        _constant = [coder decodeDoubleForKey: @"NSConstant"];
++    else if ([coder containsValueForKey: @"NSSymbolicConstant"])
++        _constant = [_firstItem respondsToSelector:
++                                                       @selector(superview)] &&
++                                    [_secondItem respondsToSelector:
++                                                       @selector(superview)] &&
++                                    [_firstItem superview] !=
++                                            [_secondItem superview]
++                            ? NSLayoutSuperviewSpacing
++                            : NSLayoutSiblingSpacing;
++    if ([coder containsValueForKey: @"NSPriority"])
++        _priority = [coder decodeFloatForKey: @"NSPriority"];
++    _shouldBeArchived = [coder decodeBoolForKey: @"NSShouldBeArchived"];
++    _identifier = [[coder decodeObjectForKey: @"NSLayoutIdentifier"] copy];
+     return self;
+ }
+ 
+-- (void)forwardInvocation:(NSInvocation *)anInvocation {
+-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++- (void) encodeWithCoder: (NSCoder *) coder {
++    [coder encodeConditionalObject: _firstItem forKey: @"NSFirstItem"];
++    [coder encodeInteger: _firstAttribute forKey: @"NSFirstAttribute"];
++    if (_secondItem != nil) {
++        [coder encodeConditionalObject: _secondItem forKey: @"NSSecondItem"];
++        [coder encodeInteger: _secondAttribute forKey: @"NSSecondAttribute"];
++    }
++    if (_relation != NSLayoutRelationEqual)
++        [coder encodeInteger: _relation forKey: @"NSRelation"];
++    if (_multiplier != 1)
++        [coder encodeDouble: _multiplier forKey: @"NSMultiplier"];
++    [coder encodeDouble: _constant forKey: @"NSConstant"];
++    if (_priority != NSLayoutPriorityRequired)
++        [coder encodeFloat: _priority forKey: @"NSPriority"];
++    [coder encodeBool: _shouldBeArchived forKey: @"NSShouldBeArchived"];
++    if (_identifier != nil)
++        [coder encodeObject: _identifier forKey: @"NSLayoutIdentifier"];
++}
++
++@synthesize shouldBeArchived = _shouldBeArchived;
++@synthesize firstItem = _firstItem;
++@synthesize secondItem = _secondItem;
++@synthesize firstAttribute = _firstAttribute;
++@synthesize secondAttribute = _secondAttribute;
++@synthesize relation = _relation;
++@synthesize multiplier = _multiplier;
++@synthesize identifier = _identifier;
++
++- (NSLayoutPriority) priority {
++    return _priority;
++}
++
++- (void) setPriority: (NSLayoutPriority) priority {
++    if (!(priority > 0 && priority <= NSLayoutPriorityRequired))
++        [NSException raise: NSInvalidArgumentException
++                    format: @"Priority %g is not between 0 and 1000", priority];
++    if (priority == _priority)
++        return;
++    if (_holder != nil && (priority == NSLayoutPriorityRequired ||
++                           _priority == NSLayoutPriorityRequired))
++        [NSException raise: NSInternalInconsistencyException
++                    format: @"The priority of an installed constraint cannot "
++                            @"change from or to required"];
++    _priority = priority;
++    [_holder _layoutInputDidChange];
++}
++
++- (CGFloat) constant {
++    return _constant;
++}
++
++- (void) setConstant: (CGFloat) constant {
++    if (!isfinite(constant))
++        [NSException raise: NSInvalidArgumentException
++                    format: @"The constant of a constraint must be finite"];
++    if (constant == _constant)
++        return;
++    _constant = constant;
++    [_holder _layoutInputDidChange];
++}
++
++- (NSLayoutAnchor *) firstAnchor {
++    return _firstDistance != nil
++                   ? _firstDistance
++                   : [NSLayoutAnchor _anchorWithItem: _firstItem
++                                           attribute: _firstAttribute];
++}
++
++- (NSLayoutAnchor *) secondAnchor {
++    if (_secondDistance != nil)
++        return _secondDistance;
++    return _secondItem == nil
++                   ? nil
++                   : [NSLayoutAnchor _anchorWithItem: _secondItem
++                                           attribute: _secondAttribute];
++}
++
++- (void) _setFirstDistance: (NSLayoutAnchor *) first
++            secondDistance: (NSLayoutAnchor *) second
++{
++    _firstDistance = [first retain];
++    _secondDistance = [second retain];
++}
++
++- (NSLayoutAnchor *) _firstDistance {
++    return _firstDistance;
++}
++
++- (NSLayoutAnchor *) _secondDistance {
++    return _secondDistance;
++}
++
++- (BOOL) _isBroken {
++    return _isBroken;
++}
++
++- (void) _setBroken: (BOOL) flag {
++    _isBroken = flag;
++}
++
++- (void) _setHolder: (id) view {
++    _holder = view;
++}
++
++- (BOOL) _isHorizontal {
++    NSLayoutAttribute attribute = _firstDistance != nil
++                                          ? [[_firstDistance _to] _attribute]
++                                          : _firstAttribute;
++    return attribute == NSLayoutAttributeWidth ||
++           NSLayoutKindOfAttribute(attribute) == NSLayoutAttributeKindHorizontal;
++}
++
++- (NSUInteger) _getItems: (id[4]) items {
++    NSUInteger count = 0;
++    if (_firstDistance != nil) {
++        items[count++] = [[_firstDistance _from] item];
++        items[count++] = [[_firstDistance _to] item];
++    } else if (_firstItem != nil)
++        items[count++] = _firstItem;
++    if (_secondDistance != nil) {
++        items[count++] = [[_secondDistance _from] item];
++        items[count++] = [[_secondDistance _to] item];
++    } else if (_secondItem != nil)
++        items[count++] = _secondItem;
++    return count;
++}
++
++- (BOOL) isActive {
++    return _holder != nil;
++}
++
++- (void) setActive: (BOOL) active {
++    if (active == (_holder != nil))
++        return;
++    if (!active) {
++        [_holder removeConstraint: self];
++        return;
++    }
++    id items[4];
++    NSUInteger count = [self _getItems: items];
++    id common = count > 0 ? NSLayoutViewOfItem(items[0]) : nil;
++    for (NSUInteger i = 1; i < count; i++)
++        common = [common ancestorSharedWithView: NSLayoutViewOfItem(items[i])];
++    if (common == nil)
++        [NSException raise: NSGenericException
++                    format: @"The items of %@ have no common ancestor", self];
++    [common addConstraint: self];
++}
++
+++ (void) activateConstraints: (NSArray *) constraints {
++    for (NSLayoutConstraint *constraint in constraints)
++        [constraint setActive: YES];
++}
++
+++ (void) deactivateConstraints: (NSArray *) constraints {
++    for (NSLayoutConstraint *constraint in [[constraints copy] autorelease])
++        [constraint setActive: NO];
++}
++
++static NSString *describe(id item, NSLayoutAttribute attribute,
++                          NSLayoutAnchor *distance)
++{
++    if (distance != nil)
++        return [distance description];
++    return [NSString stringWithFormat: @"%@:%p.%@", [item class], item,
++                                       NSLayoutNameOfAttribute(attribute)];
++}
++
++- (NSString *) description {
++    NSMutableString *result = [NSMutableString
++            stringWithFormat: @"<%@:%p %@%@%@ ", [self class], self,
++                              _identifier ? @"'" : @"",
++                              _identifier ? _identifier : @"",
++                              _identifier ? @"' " : @""];
++    [result appendFormat: @"%@ %@ ",
++                          describe(_firstItem, _firstAttribute, _firstDistance),
++                          _relation < 0 ? @"<="
++                                        : _relation > 0 ? @">=" : @"=="];
++    if (_secondItem != nil || _secondDistance != nil) {
++        if (_multiplier != 1)
++            [result appendFormat: @"%g*", _multiplier];
++        [result appendString: describe(_secondItem, _secondAttribute,
++                                       _secondDistance)];
++        if (_constant != 0)
++            [result appendFormat: @" %c %g", _constant < 0 ? '-' : '+',
++                                  fabs(_constant)];
++    } else
++        [result appendFormat: @"%g", _constant];
++    if (_priority != NSLayoutPriorityRequired)
++        [result appendFormat: @" @%g", _priority];
++    [result appendString: _holder != nil ? @" (active)>" : @" (inactive)>"];
++    return result;
++}
++
++/* The visual format language:
++ *   [H:|V:] [| [-gap-]] [view(sizes)] [-gap-] [view] ... [[-gap-] |]
++ */
++typedef struct {
++    NSString *format;
++    const unichar *at;
++    NSDictionary *metrics, *views;
++} Parser;
++
++static void fail(Parser *parser, const unichar *start, NSString *why) {
++    [NSException raise: NSInvalidArgumentException
++                format: @"Unable to parse constraint format: %@\n%@\n%*s^", why,
++                        parser->format, (int) (parser->at - start), ""];
++}
++
++typedef struct {
++    NSLayoutRelation relation;
++    id item; // or a constant
++    CGFloat constant;
++    NSLayoutPriority priority;
++} Predicate;
++
++static BOOL isNameStart(unichar c) {
++    return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++           c >= 0x80;
++}
++
++static NSString *parseName(Parser *parser) {
++    const unichar *start = parser->at;
++    if (!isNameStart(*start))
++        return nil;
++    while (isNameStart(*parser->at) ||
++           (*parser->at >= '0' && *parser->at <= '9') || *parser->at == '.')
++        parser->at++;
++    return [NSString stringWithCharacters: start length: parser->at - start];
++}
++
++/* A layout guide lies directly in the view that owns it. */
++static id containerOfItem(id item) {
++    id view = NSLayoutViewOfItem(item);
++    return view == item ? [view superview] : view;
++}
++
++static BOOL parseNumber(Parser *parser, const unichar *start, CGFloat *number) {
++    NSString *name = parseName(parser);
++    if (name != nil) {
++        id value = [parser->metrics objectForKey: name];
++        if (value == nil)
++            fail(parser, start,
++                 [NSString stringWithFormat: @"%@ is not a key in the metrics "
++                                             @"dictionary",
++                                             name]);
++        *number = [value doubleValue];
++        return YES;
++    }
++    char text[40];
++    int length = 0;
++    while (length < 39 &&
++           ((*parser->at >= '0' && *parser->at <= '9') || *parser->at == '.' ||
++            (length == 0 && *parser->at == '-')))
++        text[length++] = *parser->at++;
++    text[length] = 0;
++    *number = strtod(text, NULL);
++    return length > 0;
++}
++
++static Predicate parsePredicate(Parser *parser, const unichar *start,
++                                BOOL mayBeView)
++{
++    Predicate result = {NSLayoutRelationEqual, nil, 0, NSLayoutPriorityRequired};
++    if ((*parser->at == '=' || *parser->at == '<' || *parser->at == '>') &&
++        parser->at[1] == '=') {
++        result.relation = *parser->at == '=' ? NSLayoutRelationEqual
++                          : *parser->at == '<'
++                                  ? NSLayoutRelationLessThanOrEqual
++                                  : NSLayoutRelationGreaterThanOrEqual;
++        parser->at += 2;
++    }
++    const unichar *before = parser->at;
++    if (mayBeView) {
++        NSString *name = parseName(parser);
++        if (name != nil)
++            result.item = [parser->views objectForKey: name];
++        if (result.item == nil)
++            parser->at = before;
++    }
++    if (result.item == nil && !parseNumber(parser, start, &result.constant))
++        fail(parser, start, @"Expected a number, a metric or a view");
++    if (*parser->at == '@') {
++        CGFloat priority;
++        parser->at++;
++        if (!parseNumber(parser, start, &priority))
++            fail(parser, start, @"Expected a priority");
++        result.priority = priority;
++    }
++    return result;
++}
++
++static NSUInteger parsePredicates(Parser *parser, const unichar *start,
++                                  BOOL mayBeView, Predicate predicates[8])
++{
++    NSUInteger count = 0;
++    parser->at++; // (
++    do {
++        if (count == 8)
++            fail(parser, start, @"Too many predicates");
++        predicates[count++] = parsePredicate(parser, start, mayBeView);
++    } while (*parser->at == ',' && parser->at++);
++    if (*parser->at++ != ')')
++        fail(parser, start, @"Expected a ')'");
++    return count;
++}
++
+++ (NSArray *) constraintsWithVisualFormat: (NSString *) format
++                                  options: (NSLayoutFormatOptions) options
++                                  metrics: (NSDictionary *) metrics
++                                    views: (NSDictionary *) views
++{
++    NSMutableArray *result = [NSMutableArray array];
++    NSMutableArray *aligned = [NSMutableArray array];
++    NSUInteger length = [format length];
++    unichar *start = calloc(length + 2, sizeof(unichar));
++    [NSData dataWithBytesNoCopy: start // frees it, whatever happens
++                         length: (length + 2) * sizeof(unichar)];
++    NSUInteger used = 0;
++    for (NSUInteger i = 0; i < length; i++) {
++        unichar c = [format characterAtIndex: i];
++        if (c != ' ' && c != '\t' && c != '\n')
++            start[used++] = c;
++    }
++    if (used == 0)
++        [NSException raise: NSInvalidArgumentException
++                    format: @"The constraint format is empty"];
++    Parser parser = {[NSString stringWithCharacters: start length: used], start,
++                     metrics, views};
++    BOOL isVertical = NO;
++
++    if ((*start == 'H' || *start == 'V') && start[1] == ':') {
++        isVertical = *start == 'V';
++        parser.at += 2;
++    }
++    BOOL isReversed =
++            !isVertical && (options & NSLayoutFormatDirectionMask) ==
++                                   NSLayoutFormatDirectionRightToLeft;
++    BOOL isAbsolute = (options & NSLayoutFormatDirectionMask) != 0;
++    NSLayoutAttribute near =
++            isVertical ? NSLayoutAttributeTop
++            : isReversed ? NSLayoutAttributeRight
++            : isAbsolute ? NSLayoutAttributeLeft : NSLayoutAttributeLeading;
++    NSLayoutAttribute far =
++            isVertical ? NSLayoutAttributeBottom
++            : isReversed ? NSLayoutAttributeLeft
++            : isAbsolute ? NSLayoutAttributeRight : NSLayoutAttributeTrailing;
++    NSLayoutAttribute size = isVertical ? NSLayoutAttributeHeight
++                                        : NSLayoutAttributeWidth;
++
++    id previous = nil; // the item before the gap, or nil for the superview
++    BOOL started = NO, fromSuperview = NO, ended = NO, gapGiven = NO;
++    Predicate gap[8];
++    NSUInteger gapCount = 0;
++
++    while (*parser.at != 0) {
++        if (ended)
++            fail(&parser, start, @"Nothing can follow the superview");
++        BOOL isSuperview = *parser.at == '|';
++        if (!isSuperview && *parser.at != '[')
++            fail(&parser, start, @"Expected a view");
++        parser.at++;
++        id item = nil;
++        if (!isSuperview) {
++            NSString *name = parseName(&parser);
++            if (name == nil)
++                fail(&parser, start, @"Expected the name of a view");
++            item = [views objectForKey: name];
++            if (item == nil)
++                fail(&parser, start,
++                     [NSString stringWithFormat: @"%@ is not a key in the "
++                                                 @"views dictionary",
++                                                 name]);
++            [aligned addObject: item];
++            if (*parser.at == '(') {
++                Predicate sizes[8];
++                NSUInteger count = parsePredicates(&parser, start, YES, sizes);
++                for (NSUInteger i = 0; i < count; i++) {
++                    NSLayoutConstraint *constraint = [self
++                            constraintWithItem: item
++                                     attribute: size
++                                     relatedBy: sizes[i].relation
++                                        toItem: sizes[i].item
++                                     attribute: sizes[i].item != nil
++                                                        ? size
++                                                        : NSLayoutAttributeNotAnAttribute
++                                    multiplier: 1
++                                      constant: sizes[i].constant];
++                    [constraint setPriority: sizes[i].priority];
++                    [result addObject: constraint];
++                }
++            }
++            if (*parser.at++ != ']')
++                fail(&parser, start, @"Expected a ']'");
++        }
++
++        if (started) {
++            id first = isSuperview ? nil : item, second = previous;
++            if (isSuperview)
++                first = containerOfItem(previous);
++            else if (fromSuperview)
++                second = containerOfItem(item);
++            if (first == nil || second == nil)
++                [NSException raise: NSInvalidArgumentException
++                            format: @"%@ refers to a superview, but the view "
++                                    @"has none",
++                                    parser.format];
++            if (!gapGiven) {
++                gap[0] = (Predicate){NSLayoutRelationEqual, nil, 0,
++                                     NSLayoutPriorityRequired};
++                gapCount = 1;
++            } else if (gapCount == 0) {
++                gap[0] = (Predicate){NSLayoutRelationEqual, nil,
++                                     isSuperview || fromSuperview
++                                             ? NSLayoutSuperviewSpacing
++                                             : NSLayoutSiblingSpacing,
++                                     NSLayoutPriorityRequired};
++                gapCount = 1;
++            }
++            for (NSUInteger i = 0; i < gapCount; i++) {
++                // Towards the right the gap adds, towards the left it takes.
++                NSLayoutConstraint *constraint = [self
++                        constraintWithItem: isReversed ? second : first
++                                 attribute: isSuperview
++                                                    ? far
++                                            : isReversed
++                                                    ? (fromSuperview ? near : far)
++                                                    : near
++                                 relatedBy: gap[i].relation
++                                    toItem: isReversed ? first : second
++                                 attribute: isSuperview
++                                                    ? far
++                                            : isReversed
++                                                    ? near
++                                                    : (fromSuperview ? near : far)
++                                multiplier: 1
++                                  constant: gap[i].constant];
++                [constraint setPriority: gap[i].priority];
++                [result addObject: constraint];
++            }
++        } else if (isSuperview)
++            fromSuperview = YES;
++        if (started)
++            fromSuperview = NO;
++        started = YES;
++        ended = isSuperview && previous != nil;
++        if (isSuperview && previous == nil && !fromSuperview)
++            fail(&parser, start, @"Expected a view");
++        previous = item;
++
++        gapGiven = NO;
++        gapCount = 0;
++        if (*parser.at == '-') {
++            parser.at++;
++            gapGiven = YES;
++            if (*parser.at != '[' && *parser.at != '|') {
++                if (*parser.at == '(')
++                    gapCount = parsePredicates(&parser, start, NO, gap);
++                else {
++                    gap[0] = parsePredicate(&parser, start, NO);
++                    gapCount = 1;
++                }
++                if (*parser.at++ != '-')
++                    fail(&parser, start, @"Expected a '-'");
++            }
++            if (*parser.at == 0)
++                fail(&parser, start, @"Expected a view");
++        }
++    }
++    if ([aligned count] == 0)
++        fail(&parser, start, @"Expected a view");
++
++    for (int attribute = NSLayoutAttributeLeft;
++         attribute <= NSLayoutAttributeFirstBaseline; attribute++) {
++        if (!((options & NSLayoutFormatAlignmentMask) & (1 << attribute)))
++            continue;
++        if (NSLayoutKindOfAttribute(attribute) !=
++            (isVertical ? NSLayoutAttributeKindHorizontal
++                        : NSLayoutAttributeKindVertical))
++            [NSException raise: NSInvalidArgumentException
++                        format: @"%@ is laid out in the direction it is to be "
++                                @"aligned in",
++                                parser.format];
++        for (NSUInteger i = 1; i < [aligned count]; i++)
++            [result addObject: [self constraintWithItem:
++                                                [aligned objectAtIndex: i - 1]
++                                              attribute: attribute
++                                              relatedBy: NSLayoutRelationEqual
++                                                 toItem: [aligned
++                                                                 objectAtIndex: i]
++                                              attribute: attribute
++                                             multiplier: 1
++                                               constant: 0]];
++    }
++    return result;
+ }
+ 
+ @end
++
+diff --git a/src/NSLayoutInternal.h b/src/NSLayoutInternal.h
+new file mode 100644
+index 0000000..837c970
+--- /dev/null
++++ b/src/NSLayoutInternal.h
+@@ -0,0 +1,72 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Lubos Dolezel
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <Foundation/Foundation.h>
++#import <Foundation/NSLayoutAnchor.h>
++#import <Foundation/NSLayoutConstraint.h>
++
++/* Constraints relate views and layout guides. Those belong to AppKit, which is
++ * above us, so they are known only by what they answer to. */
++@interface NSObject (NSLayoutItem)
++- (id) superview;
++- (id) owningView;
++- (id) ancestorSharedWithView: (id) view;
++- (BOOL) isDescendantOf: (id) view;
++- (void) addConstraint: (NSLayoutConstraint *) constraint;
++- (void) removeConstraint: (NSLayoutConstraint *) constraint;
++- (BOOL) hasAmbiguousLayout;
++- (NSArray *) constraintsAffectingLayoutForOrientation: (NSInteger) orientation;
++- (void) _layoutInputDidChange;
++@end
++
++/* The view to which an item of a constraint belongs. */
++static inline id NSLayoutViewOfItem(id item) {
++    return [item respondsToSelector: @selector(owningView)] ? [item owningView]
++                                                            : item;
++}
++
++typedef enum {
++    NSLayoutAttributeKindNothing,
++    NSLayoutAttributeKindHorizontal,
++    NSLayoutAttributeKindVertical,
++    NSLayoutAttributeKindDimension,
++} NSLayoutAttributeKind;
++
++__attribute__((visibility("hidden"))) NSString *
++NSLayoutNameOfAttribute(NSLayoutAttribute attribute);
++__attribute__((visibility("hidden"))) NSLayoutAttributeKind
++NSLayoutKindOfAttribute(NSLayoutAttribute attribute);
++
++/* The distances that the visual format language leaves out. */
++#define NSLayoutSiblingSpacing 8.0
++#define NSLayoutSuperviewSpacing 20.0
++#define NSLayoutPriorityRequired 1000
++
++@interface NSLayoutAnchor ()
+++ (instancetype) _anchorWithItem: (id) item
++                       attribute: (NSLayoutAttribute) attribute;
++- (NSLayoutAttribute) _attribute;
++- (NSLayoutAnchor *) _from; // of the distance between two anchors
++- (NSLayoutAnchor *) _to;
++@end
++
++@interface NSLayoutConstraint (NSLayoutPrivate)
++- (void) _setFirstDistance: (NSLayoutAnchor *) first
++            secondDistance: (NSLayoutAnchor *) second;
++@end
