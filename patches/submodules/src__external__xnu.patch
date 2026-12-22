@@ -1,3 +1,16 @@
+diff --git a/darling/src/libsystem_kernel/emulation/CMakeLists.txt b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+index 5b2e765..584ae64 100644
+--- a/darling/src/libsystem_kernel/emulation/CMakeLists.txt
++++ b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+@@ -189,6 +189,8 @@ set(xnu_syscall_bsd_sources
+ 	src/xnu_syscall/bsd/impl/process/vfork.c
+ 	src/xnu_syscall/bsd/impl/process/wait4.c
+ 	src/xnu_syscall/bsd/impl/process/waitid.c
++	src/xnu_syscall/bsd/impl/aio/aio.c
++	src/xnu_syscall/bsd/impl/sysv_shm/shm.c
+ 	src/xnu_syscall/bsd/impl/psynch/psynch_cvbroad.c
+ 	src/xnu_syscall/bsd/impl/psynch/psynch_cvclrprepost.c
+ 	src/xnu_syscall/bsd/impl/psynch/psynch_cvsignal.c
 diff --git a/darling/src/libsystem_kernel/emulation/include/conversion/signal/sigaction.h b/darling/src/libsystem_kernel/emulation/include/conversion/signal/sigaction.h
 index fcba08d..9540e80 100644
 --- a/darling/src/libsystem_kernel/emulation/include/conversion/signal/sigaction.h
@@ -100,6 +113,30 @@ index 5bd1a24..312084a 100644
 +void sockaddr_to_guest(struct linux_sockaddr_buffer* from, int linux_len, void* to, int* to_len);
  
  #endif // NETWORK_DUCT_H
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/aio/aio.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/aio/aio.h
+new file mode 100644
+index 0000000..e86fc2e
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/aio/aio.h
+@@ -0,0 +1,18 @@
++#ifndef LINUX_AIO_H
++#define LINUX_AIO_H
++
++struct aiocb;
++struct sigevent;
++struct timespec;
++
++long sys_aio_fsync(int op, struct aiocb* cb);
++long sys_aio_return(struct aiocb* cb);
++long sys_aio_suspend(struct aiocb* const* list, int count, const struct timespec* timeout);
++long sys_aio_suspend_nocancel(struct aiocb* const* list, int count, const struct timespec* timeout);
++long sys_aio_cancel(int fd, struct aiocb* cb);
++long sys_aio_error(struct aiocb* cb);
++long sys_aio_read(struct aiocb* cb);
++long sys_aio_write(struct aiocb* cb);
++long sys_lio_listio(int mode, struct aiocb* const* list, int count, struct sigevent* event);
++
++#endif // LINUX_AIO_H
 diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.h
 index 7d9153d..d4f5e81 100644
 --- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.h
@@ -133,6 +170,61 @@ index 7d9153d..d4f5e81 100644
 +void workq_postfork_child(void);
  
  #endif // WORKQ_KERNRETURN_H
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/abort_with_payload.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/abort_with_payload.h
+index 830cb5d..7688264 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/abort_with_payload.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/abort_with_payload.h
+@@ -3,4 +3,7 @@
+ 
+ long sys_abort_with_payload(unsigned int reason_namespace, unsigned long long reason_code, void *payload, unsigned int payload_size, const char *reason_string, unsigned long long reason_flags);
+ 
++long sys_terminate_with_payload(int pid, unsigned int reason_namespace, unsigned long long reason_code, void *payload, unsigned int payload_size, const char *reason_string, unsigned long long reason_flags);
++long sys_os_fault_with_payload(unsigned int reason_namespace, unsigned long long reason_code, void *payload, unsigned int payload_size, const char *reason_string, unsigned long long reason_flags);
++
+ #endif // LINUX_ABORT_WITH_PAYLOAD_H
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/thread_selfid.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/thread_selfid.h
+index 8f8350e..4147bd9 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/thread_selfid.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/misc/thread_selfid.h
+@@ -3,4 +3,6 @@
+ 
+ long sys_thread_selfid(void);
+ 
++long sys_thread_selfusage(void);
++
+ #endif // LINUX_THREAD_SELFID_H
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/mman/mman.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/mman/mman.h
+index 12f30c5..00ed286 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/mman/mman.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/mman/mman.h
+@@ -7,5 +7,7 @@ long sys_mprotect(void* addr, unsigned long len, int prot);
+ long sys_mincore(void* addr, unsigned long len, unsigned char* vec);
+ long sys_mlock(void* addr, unsigned long len);
+ long sys_munlock(void* addr, unsigned long len);
++long sys_mlockall(int how);
++long sys_munlockall(int how);
+ 
+ #endif // LINUX_MMAN_H
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/psynch/ulock_wait.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/psynch/ulock_wait.h
+index 90bc146..4c0d3a3 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/psynch/ulock_wait.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/psynch/ulock_wait.h
+@@ -5,9 +5,15 @@
+ 
+ long sys_ulock_wait(uint32_t operation, void* addr, uint64_t value, uint32_t timeout);
+ 
++long sys_ulock_wait2(uint32_t operation, void* addr, uint64_t value, uint64_t timeout, uint64_t value2);
++
+ #define XNU_UL_OPCODE_MASK		0xff
+ #define XNU_UL_COMPARE_AND_WAIT	1
+ #define XNU_UL_UNFAIR_LOCK		2
++#define XNU_UL_COMPARE_AND_WAIT_SHARED		3
++#define XNU_UL_COMPARE_AND_WAIT64			5
++#define XNU_UL_COMPARE_AND_WAIT64_SHARED	6
++#define xnu_ulock_is_shared(op) (((op) & XNU_UL_OPCODE_MASK) == XNU_UL_COMPARE_AND_WAIT_SHARED || ((op) & XNU_UL_OPCODE_MASK) == XNU_UL_COMPARE_AND_WAIT64_SHARED)
+ #define XNU_ULF_NO_ERRNO		0x1000000
+ 
+ #define FUTEX_WAIT			0
 diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h
 index 0ac40d7..0e4f1c7 100644
 --- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/signal/sigaction.h
@@ -174,6 +266,60 @@ index a77b19b..696afcc 100644
 +long sys_sigpending(sigset_t* set);
  
  #endif // LINUX_SIGPENDING_H
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/sysv_shm/shm.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/sysv_shm/shm.h
+new file mode 100644
+index 0000000..bf74de5
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/sysv_shm/shm.h
+@@ -0,0 +1,13 @@
++#ifndef LINUX_SYSV_SHM_H
++#define LINUX_SYSV_SHM_H
++
++#include <stdint.h>
++
++struct xnu_shmid_ds;
++
++long sys_shmget(int32_t key, unsigned long size, int flags);
++long sys_shmat(int id, const void* address, int flags);
++long sys_shmdt(const void* address);
++long sys_shmctl(int id, int command, struct xnu_shmid_ds* buf);
++
++#endif // LINUX_SYSV_SHM_H
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/readv.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/readv.h
+index 5c68061..5eaaf4d 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/readv.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/readv.h
+@@ -6,4 +6,7 @@ struct iovec;
+ long sys_readv(int fd, struct iovec* iovp, unsigned int len);
+ long sys_readv_nocancel(int fd, struct iovec* iovp, unsigned int len);
+ 
++long sys_preadv(int fd, struct iovec* iovp, unsigned int len, long long ofs);
++long sys_preadv_nocancel(int fd, struct iovec* iovp, unsigned int len, long long ofs);
++
+ #endif // LINUX_READV_H
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/renameat.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/renameat.h
+index 4e8c4d4..a794e68 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/renameat.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/renameat.h
+@@ -3,4 +3,6 @@
+ 
+ long sys_renameat(int oldfd, const char* oldpath, int newfd, const char* newpath);
+ 
++long sys_renameatx_np(int oldfd, const char* oldpath, int newfd, const char* newpath, unsigned int flags);
++
+ #endif // LINUX_RENAMEAT_H
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/writev.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/writev.h
+index 6bafeac..e91b94f 100644
+--- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/writev.h
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/unistd/writev.h
+@@ -6,4 +6,7 @@ struct iovec;
+ long sys_writev(int fd, struct iovec* iovp, unsigned int len);
+ long sys_writev_nocancel(int fd, struct iovec* iovp, unsigned int len);
+ 
++long sys_pwritev(int fd, struct iovec* iovp, unsigned int len, long long ofs);
++long sys_pwritev_nocancel(int fd, struct iovec* iovp, unsigned int len, long long ofs);
++
+ #endif // LINUX_WRITEV_H
 diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/mach/impl/mach_traps.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/mach/impl/mach_traps.h
 index 0ddc309..060d3bc 100644
 --- a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/mach/impl/mach_traps.h
@@ -491,6 +637,83 @@ index a26ae39..761ef81 100644
  	movq    ___bsd_syscall_table@GOTPCREL(%rip), %r10
  	movq	(%r10,%rax,8), %r10
  	test	%r10, %r10
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+index 7d5ef80..aae82a1 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+@@ -1,5 +1,6 @@
+ #include <darling/emulation/xnu_syscall/bsd/bsd_syscall_table.h>
+ 
++#include <darling/emulation/xnu_syscall/bsd/impl/aio/aio.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/audit/audit_addr.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/audit/audit_session_join.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/audit/audit_session_port.h>
+@@ -118,6 +119,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/stat/statfs.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/synch/semwait_signal.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/sysv_sem/semctl.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/sysv_shm/shm.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/sysv_sem/semget.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/sysv_sem/semop.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/time/futimes.h>
+@@ -368,6 +370,10 @@ void* __bsd_syscall_table[600] = {
+ 	[254] = sys_semctl,
+ 	[255] = sys_semget,
+ 	[256] = sys_semop,
++	[262] = sys_shmat,
++	[263] = sys_shmctl,
++	[264] = sys_shmdt,
++	[265] = sys_shmget,
+ 	[266] = sys_shm_open,
+ 	[267] = sys_shm_unlink,
+ 	[268] = sys_sem_open,
+@@ -392,7 +398,17 @@ void* __bsd_syscall_table[600] = {
+ 	[308] = sys_psynch_rw_unlock,
+ 	[310] = sys_getsid,
+ 	[312] = sys_psynch_cvclrprepost,
++	[313] = sys_aio_fsync,
++	[314] = sys_aio_return,
++	[315] = sys_aio_suspend,
++	[316] = sys_aio_cancel,
++	[317] = sys_aio_error,
++	[318] = sys_aio_read,
++	[319] = sys_aio_write,
++	[320] = sys_lio_listio,
+ 	[322] = sys_iopolicysys,
++	[324] = sys_mlockall,
++	[325] = sys_munlockall,
+ 	[327] = sys_issetugid,
+ 	[328] = sys_pthread_kill,
+ 	[329] = sys_sigprocmask, // __pthread_sigmask
+@@ -451,6 +467,7 @@ void* __bsd_syscall_table[600] = {
+ 	[415] = sys_pwrite_nocancel,
+ 	[417] = sys_poll_nocancel,
+ 	[420] = sys_sem_wait_nocancel,
++	[421] = sys_aio_suspend_nocancel,
+ 	[422] = sys_sigwait_nocancel,
+ 	[423] = sys_semwait_signal_nocancel,
+ 	[427] = sys_fsgetpath,
+@@ -479,11 +496,20 @@ void* __bsd_syscall_table[600] = {
+ 	[475] = sys_mkdirat,
+ 	[476] = sys_getattrlistat,
+ 	[478] = sys_bsdthread_ctl,
++	[482] = sys_thread_selfusage,
+ 	[483] = sys_csrctl,
++	[488] = sys_renameatx_np,
+ 	[500] = sys_getentropy,
+ 	[515] = sys_ulock_wait,
+ 	[516] = sys_ulock_wake,
+ 	[517] = sys_fclonefileat,
++	[520] = sys_terminate_with_payload,
+ 	[521] = sys_abort_with_payload,
+ 	[524] = sys_setattrlistat,
++	[529] = sys_os_fault_with_payload,
++	[540] = sys_preadv,
++	[541] = sys_pwritev,
++	[542] = sys_preadv_nocancel,
++	[543] = sys_pwritev_nocancel,
++	[544] = sys_ulock_wait2,
+ };
 diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c
 index cda4025..34c1e1b 100644
 --- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/network/duct.c
@@ -529,6 +752,213 @@ index cda4025..34c1e1b 100644
 +	// Cut to the caller's buffer, but report the full length.
 +	memcpy(to, from, len < *to_len ? len : *to_len);
 +	*to_len = len;
++}
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/aio/aio.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/aio/aio.c
+new file mode 100644
+index 0000000..5251735
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/aio/aio.c
+@@ -0,0 +1,201 @@
++#include <darling/emulation/xnu_syscall/bsd/impl/aio/aio.h>
++
++#include <aio.h>
++#include <fcntl.h>
++#include <stdbool.h>
++#include <sys/errno.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <sys/signal.h>
++
++#include <darling/emulation/common/base.h>
++#include <darling/emulation/conversion/errno.h>
++#include <darling/emulation/conversion/duct_errno.h>
++#include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
++#include <darling/emulation/xnu_syscall/bsd/helper/bsdthread/cancelable.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/signal/kill.h>
++
++// ponytail: requests are carried out by the caller before the call returns, which POSIX allows.
++// A program that must not wait for a slow device or a pipe would need a thread or io_uring here.
++
++// What waits for aio_return()
++static struct result
++{
++	struct aiocb* cb;
++	int error;	// BSD
++	long value;
++} results[256];
++static int lock;
++
++static struct result* find(const struct aiocb* cb)
++{
++	for (int i = 0; i < sizeof(results) / sizeof(results[0]); i++)
++		if (results[i].cb == cb)
++			return &results[i];
++	return NULL;
++}
++static void acquire(void)
++{
++	while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
++		LINUX_SYSCALL0(__NR_sched_yield);
++}
++static void release(void)
++{
++	__atomic_store_n(&lock, 0, __ATOMIC_RELEASE);
++}
++
++static void notify(const struct sigevent* event)
++{
++	if (event && event->sigev_notify == SIGEV_SIGNAL && event->sigev_signo)
++		sys_kill(LINUX_SYSCALL0(__NR_getpid), event->sigev_signo, 1);
++}
++
++static long check(const struct aiocb* cb, int operation)
++{
++	if (!cb)
++		return -EINVAL;
++	long flags = LINUX_SYSCALL(__NR_fcntl, cb->aio_fildes, 3 /* F_GETFL */, 0);
++	if (flags < 0)
++		return -EBADF;
++	flags &= 3;
++	if (operation == __NR_pread64 ? flags == 1 : flags == 0)
++		return -EBADF;
++	if (operation != __NR_fsync && (cb->aio_offset < 0 || cb->aio_nbytes > INT32_MAX))
++		return -EINVAL;
++	return 0;
++}
++
++static long perform(struct aiocb* cb, int operation, const struct sigevent* event)
++{
++	long ret = check(cb, operation);
++	if (ret < 0)
++		return ret;
++	acquire();
++	struct result* r = find(cb) ? NULL : find(NULL);
++	if (r)
++		*r = (struct result){ cb, EINPROGRESS, -1 };
++	release();
++	if (!r)
++		return -EAGAIN;
++
++	if (operation == __NR_fsync || operation == __NR_fdatasync)
++		ret = LINUX_SYSCALL1(operation, cb->aio_fildes);
++	else if (operation == __NR_pwrite64 && (LINUX_SYSCALL(__NR_fcntl, cb->aio_fildes, 3, 0) & 02000 /* O_APPEND */))
++		ret = LINUX_SYSCALL(__NR_write, cb->aio_fildes, cb->aio_buf, cb->aio_nbytes);
++	else
++	{
++		ret = LINUX_SYSCALL(operation, cb->aio_fildes, cb->aio_buf, cb->aio_nbytes, LL_ARG(cb->aio_offset));
++		if (ret == -LINUX_ESPIPE)
++			ret = LINUX_SYSCALL(operation == __NR_pread64 ? __NR_read : __NR_write, cb->aio_fildes, cb->aio_buf, cb->aio_nbytes);
++	}
++	acquire();
++	r->value = ret < 0 ? -1 : ret;
++	r->error = ret < 0 ? -errno_linux_to_bsd(ret) : 0;
++	release();
++	notify(event);
++	return 0;
++}
++
++long sys_aio_read(struct aiocb* cb) { return perform(cb, __NR_pread64, cb ? &cb->aio_sigevent : NULL); }
++long sys_aio_write(struct aiocb* cb) { return perform(cb, __NR_pwrite64, cb ? &cb->aio_sigevent : NULL); }
++long sys_aio_fsync(int op, struct aiocb* cb)
++{
++	if (op != O_SYNC && op != O_DSYNC)
++		return -EINVAL;
++	return perform(cb, op == O_SYNC ? __NR_fsync : __NR_fdatasync, cb ? &cb->aio_sigevent : NULL);
++}
++
++long sys_aio_error(struct aiocb* cb)
++{
++	acquire();
++	struct result* r = cb ? find(cb) : NULL;
++	const long ret = r ? r->error : -EINVAL;
++	release();
++	return ret;
++}
++
++long sys_aio_return(struct aiocb* cb)
++{
++	long ret = -EINVAL;
++	acquire();
++	struct result* r = cb ? find(cb) : NULL;
++	if (r && r->error == EINPROGRESS)
++		ret = -EINPROGRESS;
++	else if (r)
++	{
++		ret = r->error ? -r->error : r->value;
++		r->cb = NULL;
++	}
++	release();
++	return ret;
++}
++
++long sys_aio_suspend(struct aiocb* const* list, int count, const struct timespec* timeout)
++{
++	CANCELATION_POINT();
++	return sys_aio_suspend_nocancel(list, count, timeout);
++}
++
++// Only requests of other threads can still be in progress
++long sys_aio_suspend_nocancel(struct aiocb* const* list, int count, const struct timespec* timeout)
++{
++	if (!list || count < 1 || count > AIO_LISTIO_MAX || (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000)))
++		return -EINVAL;
++	for (long long waited = 0;; waited += 1000000)
++	{
++		bool known = false, done = false;
++		acquire();
++		for (int i = 0; i < count; i++)
++		{
++			const struct result* r = list[i] ? find(list[i]) : NULL;
++			known |= r != NULL;
++			done |= r && r->error != EINPROGRESS;
++		}
++		release();
++		if (!known)
++			return -EINVAL;
++		if (done)
++			return 0;
++		if (timeout && waited >= timeout->tv_sec * 1000000000LL + timeout->tv_nsec)
++			return -EAGAIN;
++		const long pause[2] = { 0, 1000000 };
++		if (LINUX_SYSCALL(__NR_nanosleep, pause, NULL) == -LINUX_EINTR)
++			return -EINTR;
++	}
++}
++
++long sys_aio_cancel(int fd, struct aiocb* cb)
++{
++	if (LINUX_SYSCALL(__NR_fcntl, fd, 3, 0) < 0)
++		return -EBADF;
++	if (cb && cb->aio_fildes != fd)
++		return -EINVAL;
++	int ret = AIO_ALLDONE;
++	acquire();
++	for (int i = 0; i < sizeof(results) / sizeof(results[0]); i++)
++		if (results[i].cb && results[i].error == EINPROGRESS && (cb ? results[i].cb == cb : results[i].cb->aio_fildes == fd))
++			ret = AIO_NOTCANCELED;
++	release();
++	return ret;
++}
++
++long sys_lio_listio(int mode, struct aiocb* const* list, int count, struct sigevent* event)
++{
++	if ((mode != LIO_WAIT && mode != LIO_NOWAIT) || !list || count < 1 || count > AIO_LISTIO_MAX)
++		return -EINVAL;
++	long failure = 0;
++	for (int i = 0; i < count; i++)
++	{
++		struct aiocb* cb = list[i];
++		if (!cb || cb->aio_lio_opcode == LIO_NOP)
++			continue;
++		const long ret = cb->aio_lio_opcode == LIO_READ ? sys_aio_read(cb) : cb->aio_lio_opcode == LIO_WRITE ? sys_aio_write(cb) : -EINVAL;
++		if (ret < 0)
++			failure = ret == -EAGAIN ? -EAGAIN : -EIO;
++		else if (mode == LIO_WAIT && sys_aio_error(cb))
++			failure = -EIO;
++	}
++	if (mode == LIO_NOWAIT)
++		notify(event);
++	return failure;
 +}
 diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.c
 index 919205b..3cf916c 100644
@@ -1123,6 +1553,44 @@ index 3f7cba6..5587a65 100644
  	return rv;
  }
  
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/abort_with_payload.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/abort_with_payload.c
+index 4328a5f..5e44a7a 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/abort_with_payload.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/abort_with_payload.c
+@@ -11,3 +11,15 @@ long sys_abort_with_payload(unsigned int reason_namespace, unsigned long long re
+ 	sys_kill(0, SIGABRT, 1);
+ 	return 0;
+ }
++
++long sys_terminate_with_payload(int pid, unsigned int reason_namespace, unsigned long long reason_code, void *payload, unsigned int payload_size, const char *reason_string, unsigned long long reason_flags)
++{
++	return sys_kill(pid, SIGKILL, 1);
++}
++
++// Reports a fault that isn't fatal
++long sys_os_fault_with_payload(unsigned int reason_namespace, unsigned long long reason_code, void *payload, unsigned int payload_size, const char *reason_string, unsigned long long reason_flags)
++{
++	__simple_printf("os_fault_with_payload: reason: %s; code: %llu\n", reason_string ? reason_string : "", reason_code);
++	return 0;
++}
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/thread_selfid.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/thread_selfid.c
+index 074c0b0..be94d70 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/thread_selfid.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/thread_selfid.c
+@@ -15,3 +15,13 @@ long sys_thread_selfid(void)
+ 
+ 	return ret;
+ }
++
++#define LINUX_CLOCK_THREAD_CPUTIME_ID 3
++
++// In units of mach_absolute_time(), which are nanoseconds here
++long sys_thread_selfusage(void)
++{
++	struct { long tv_sec, tv_nsec; } ts;
++	int ret = LINUX_SYSCALL(__NR_clock_gettime, LINUX_CLOCK_THREAD_CPUTIME_ID, &ts);
++	return ret < 0 ? errno_linux_to_bsd(ret) : ts.tv_sec * 1000000000L + ts.tv_nsec;
++}
 diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/madvise.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/madvise.c
 index 10c412b..5a628f8 100644
 --- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/madvise.c
@@ -1190,6 +1658,25 @@ index 10c412b..5a628f8 100644
  	if (ret < 0)
  		ret = errno_linux_to_bsd(ret);
  
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/mman.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/mman.c
+index 282a5a1..5245c76 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/mman.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/mman.c
+@@ -111,3 +111,14 @@ long sys_munlock(void* addr, unsigned long len)
+ 
+ 	return ret;
+ }
++long sys_mlockall(int how)
++{
++	int ret = LINUX_SYSCALL(__NR_mlockall, how); // MCL_* are the same
++	return ret < 0 ? errno_linux_to_bsd(ret) : 0;
++}
++
++long sys_munlockall(int how)
++{
++	int ret = LINUX_SYSCALL(__NR_munlockall);
++	return ret < 0 ? errno_linux_to_bsd(ret) : 0;
++}
 diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/accept.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/accept.c
 index 4daa631..0b8a92b 100644
 --- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/network/accept.c
@@ -1653,6 +2140,104 @@ index 38427a7..6ef6d7b 100644
 -	return (ret) ? ret : retval;
 +	return ret ? -(long) ret : retval;
  }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wait.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wait.c
+index f26ec28..055fe9b 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wait.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wait.c
+@@ -18,38 +18,44 @@ struct timespec
+ // timeout is in us
+ long sys_ulock_wait(uint32_t operation, void* addr, uint64_t value, uint32_t timeout)
+ {
+-	int ret, op;
+-	struct timespec ts;
+-	bool no_errno = operation & XNU_ULF_NO_ERRNO;
+-
++	return sys_ulock_wait2(operation, addr, value, timeout * 1000ull, 0);
++}
+ 
+-	// char dbg[100];
+-	// __simple_sprintf(dbg, "ulock_wait on %p for %d ns", addr, timeout / 1000);
+-	// lkm_call(0x1028, dbg);
++// timeout is in ns
++long sys_ulock_wait2(uint32_t operation, void* addr, uint64_t value, uint64_t timeout, uint64_t value2)
++{
++	int ret, futex_op = FUTEX_WAIT;
++	struct timespec ts = { timeout / 1000000000, timeout % 1000000000 };
++	bool no_errno = operation & XNU_ULF_NO_ERRNO;
+ 
+-	if (timeout > 0)
++	switch (operation & XNU_UL_OPCODE_MASK)
+ 	{
+-		ts.tv_sec = timeout / (1000*1000);
+-		ts.tv_nsec = (timeout % (1000*1000)) * 1000;
++		case XNU_UL_COMPARE_AND_WAIT64:
++		case XNU_UL_COMPARE_AND_WAIT64_SHARED:
++			// futexes have 32 bits: this one is the low half
++			if (__atomic_load_n((uint64_t*)addr, __ATOMIC_SEQ_CST) != value)
++				return 1;
++			break;
++		case XNU_UL_COMPARE_AND_WAIT:
++		case XNU_UL_UNFAIR_LOCK:
++		case XNU_UL_COMPARE_AND_WAIT_SHARED:
++			break;
++		default:
++			return no_errno ? -(EINVAL | 0x800) : -EINVAL;
+ 	}
++	if (!xnu_ulock_is_shared(operation))
++		futex_op |= FUTEX_PRIVATE_FLAG;
+ 
+-	op = operation & XNU_UL_OPCODE_MASK;
+-	if (op == XNU_UL_COMPARE_AND_WAIT || op == XNU_UL_UNFAIR_LOCK)
+-	{
+-		ret = LINUX_SYSCALL(__NR_futex, addr, FUTEX_WAIT | FUTEX_PRIVATE_FLAG,
+-			value, (timeout != 0) ? & ts : NULL);
+-
+-		// unlike ulock_wait(), futex(FUTEX_WAIT) does not return how many
+-		// other threads are now (still) waiting for the lock.
+-		//
+-		// This hack makes userspace believe that there are other pending threads
+-		// and always take the slow path, which is the safe thing to do if
+-		// we are unsure.
+-		if (ret == 0 || ret == -LINUX_EAGAIN)
+-			ret = 1;
+-	}
+-	else
+-		return no_errno ? -(EINVAL | 0x800) : -EINVAL;
++	ret = LINUX_SYSCALL(__NR_futex, addr, futex_op, (uint32_t)value, (timeout != 0) ? &ts : NULL);
++
++	// unlike ulock_wait(), futex(FUTEX_WAIT) does not return how many
++	// other threads are now (still) waiting for the lock.
++	//
++	// This hack makes userspace believe that there are other pending threads
++	// and always take the slow path, which is the safe thing to do if
++	// we are unsure.
++	if (ret == 0 || ret == -LINUX_EAGAIN)
++		ret = 1;
+ 
+ 	if (ret < 0)
+ 	{
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wake.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wake.c
+index 71e32f9..2add6b2 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wake.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/psynch/ulock_wake.c
+@@ -19,7 +19,7 @@ long sys_ulock_wake(uint32_t operation, void* addr, uint64_t wake_value)
+ 	// lkm_call(0x1024, buf);
+ 
+ 	op = operation & XNU_UL_OPCODE_MASK;
+-	if (op == XNU_UL_COMPARE_AND_WAIT || op == XNU_UL_UNFAIR_LOCK)
++	if (op == XNU_UL_COMPARE_AND_WAIT || op == XNU_UL_UNFAIR_LOCK || op == XNU_UL_COMPARE_AND_WAIT64 || xnu_ulock_is_shared(op))
+ 	{
+ 		int value;
+ 
+@@ -30,7 +30,7 @@ long sys_ulock_wake(uint32_t operation, void* addr, uint64_t wake_value)
+ 		else
+ 			value = 1;
+ 
+-		ret = LINUX_SYSCALL(__NR_futex, addr, FUTEX_WAKE | FUTEX_PRIVATE_FLAG,
++		ret = LINUX_SYSCALL(__NR_futex, addr, FUTEX_WAKE | (xnu_ulock_is_shared(op) ? 0 : FUTEX_PRIVATE_FLAG),
+ 			value);
+ 	}
+ 	else
 diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaction.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaction.c
 index 4b6d175..5b4124e 100644
 --- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/signal/sigaction.c
@@ -1972,6 +2557,210 @@ index 3c7f13e..875afbb 100644
 -	return ret;
 +	return 0;
  }
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_shm/shm.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_shm/shm.c
+new file mode 100644
+index 0000000..e391bf9
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_shm/shm.c
+@@ -0,0 +1,107 @@
++#include <darling/emulation/xnu_syscall/bsd/impl/sysv_shm/shm.h>
++
++#include <sys/errno.h>
++#include <sys/ipc.h>
++#include <sys/shm.h>
++
++#include <darling/emulation/common/base.h>
++#include <darling/emulation/conversion/errno.h>
++#include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
++
++// As the POSIX flavour of the header lays it out
++#pragma pack(4)
++struct xnu_shmid_ds
++{
++	struct
++	{
++		uid_t uid, gid, cuid, cgid;
++		mode_t mode;
++		unsigned short seq;
++		key_t key;
++	} shm_perm;
++	size_t shm_segsz;
++	pid_t shm_lpid, shm_cpid;
++	unsigned short shm_nattch;
++	time_t shm_atime, shm_dtime, shm_ctime;
++	void* shm_internal;
++};
++#pragma pack()
++
++// IPC_CREAT, IPC_EXCL, SHM_RDONLY and SHM_RND have the same values on Linux
++
++struct linux_shmid_ds
++{
++	int key;
++	unsigned int uid, gid, cuid, cgid, mode;
++	unsigned short seq, pad;
++	unsigned long unused1, unused2;
++	unsigned long segsz;
++	long atime;
++#ifndef __LP64__
++	unsigned long atime_high;
++#endif
++	long dtime;
++#ifndef __LP64__
++	unsigned long dtime_high;
++#endif
++	long ctime;
++#ifndef __LP64__
++	unsigned long ctime_high;
++#endif
++	int cpid, lpid;
++	unsigned long nattch, unused3, unused4;
++};
++#ifdef __LP64__
++#define LINUX_IPC_64 0
++#else
++#define LINUX_IPC_64 0x100
++#endif
++
++long sys_shmget(int32_t key, unsigned long size, int flags)
++{
++	int ret = LINUX_SYSCALL(__NR_shmget, key, size, flags & (IPC_CREAT | IPC_EXCL | 0777));
++	return ret < 0 ? errno_linux_to_bsd(ret) : ret;
++}
++
++long sys_shmat(int id, const void* address, int flags)
++{
++	long ret = LINUX_SYSCALL(__NR_shmat, id, address, flags & (SHM_RDONLY | SHM_RND));
++	return (unsigned long)ret > -4096UL ? errno_linux_to_bsd(ret) : ret;
++}
++
++long sys_shmdt(const void* address)
++{
++	int ret = LINUX_SYSCALL(__NR_shmdt, address);
++	return ret < 0 ? errno_linux_to_bsd(ret) : 0;
++}
++
++long sys_shmctl(int id, int command, struct xnu_shmid_ds* buf)
++{
++	struct linux_shmid_ds ds;
++	int linux_command, ret;
++	switch (command)
++	{
++		case IPC_RMID: linux_command = 0; break;
++		case IPC_SET: linux_command = 1; break;
++		case IPC_STAT: linux_command = 2; break;
++		default: return -EINVAL;
++	}
++	if (command != IPC_RMID && !buf)
++		return -EFAULT;
++	if (command == IPC_SET)
++	{
++		ds.uid = buf->shm_perm.uid;
++		ds.gid = buf->shm_perm.gid;
++		ds.mode = buf->shm_perm.mode;
++	}
++	ret = LINUX_SYSCALL(__NR_shmctl, id, linux_command | LINUX_IPC_64, &ds);
++	if (ret < 0)
++		return errno_linux_to_bsd(ret);
++	if (command == IPC_STAT)
++		*buf = (struct xnu_shmid_ds){
++			.shm_perm = { ds.uid, ds.gid, ds.cuid, ds.cgid, ds.mode, ds.seq, ds.key },
++			.shm_segsz = ds.segsz, .shm_lpid = ds.lpid, .shm_cpid = ds.cpid, .shm_nattch = ds.nattch,
++			.shm_atime = ds.atime, .shm_dtime = ds.dtime, .shm_ctime = ds.ctime,
++		};
++	return 0;
++}
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/readv.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/readv.c
+index e6d324d..8396f62 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/readv.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/readv.c
+@@ -21,3 +21,16 @@ long sys_readv_nocancel(int fd, struct iovec* iovp, unsigned int len)
+ 
+ 	return ret;
+ }
++
++long sys_preadv(int fd, struct iovec* iovp, unsigned int len, long long ofs)
++{
++	CANCELATION_POINT();
++	return sys_preadv_nocancel(fd, iovp, len, ofs);
++}
++
++long sys_preadv_nocancel(int fd, struct iovec* iovp, unsigned int len, long long ofs)
++{
++	// Linux takes the offset as two halves of a long; on 64-bit only the first counts
++	long ret = LINUX_SYSCALL(__NR_preadv, fd, iovp, len, (unsigned long)ofs, (unsigned long)(ofs >> 32));
++	return ret < 0 ? errno_linux_to_bsd(ret) : ret;
++}
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/renameat.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/renameat.c
+index 23a1912..fe1450d 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/renameat.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/renameat.c
+@@ -5,14 +5,28 @@
+ #include <darling/emulation/other/mach/lkm.h>
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/conversion/errno.h>
++#include <darling/emulation/conversion/duct_errno.h>
+ #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+ #include <darling/emulation/conversion/common_at.h>
+ #include <darling/emulation/linux_premigration/vchroot_expand.h>
+ 
+ extern char* strcpy(char* dst, const char* src);
+ 
++#define RENAME_SWAP 2
++#define RENAME_EXCL 4
++#define LINUX_RENAME_NOREPLACE 1
++#define LINUX_RENAME_EXCHANGE 2
++
+ long sys_renameat(int oldfd, const char* oldpath, int newfd, const char* newpath)
+ {
++	return sys_renameatx_np(oldfd, oldpath, newfd, newpath, 0);
++}
++
++long sys_renameatx_np(int oldfd, const char* oldpath, int newfd, const char* newpath, unsigned int flags)
++{
++	if ((flags & ~(RENAME_SWAP | RENAME_EXCL)) || flags == (RENAME_SWAP | RENAME_EXCL))
++		return -EINVAL;
++
+ 	int ret;
+ 	struct vchroot_expand_args vc, vc2;
+ 
+@@ -33,7 +47,14 @@ long sys_renameat(int oldfd, const char* oldpath, int newfd, const char* newpath
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+ 
+-	ret = LINUX_SYSCALL(__NR_renameat, vc.dfd, vc.path, vc2.dfd, vc2.path);
++	if (flags)
++	{
++		ret = LINUX_SYSCALL(__NR_renameat2, vc.dfd, vc.path, vc2.dfd, vc2.path, (flags & RENAME_SWAP) ? LINUX_RENAME_EXCHANGE : LINUX_RENAME_NOREPLACE);
++		if (ret == -LINUX_EINVAL || ret == -LINUX_ENOSYS)
++			return -ENOTSUP; // the file system can't do it
++	}
++	else
++		ret = LINUX_SYSCALL(__NR_renameat, vc.dfd, vc.path, vc2.dfd, vc2.path);
+ 
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/writev.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/writev.c
+index 247e992..2efc209 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/writev.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/writev.c
+@@ -21,3 +21,16 @@ long sys_writev_nocancel(int fd, struct iovec* iovp, unsigned int len)
+ 
+ 	return ret;
+ }
++
++long sys_pwritev(int fd, struct iovec* iovp, unsigned int len, long long ofs)
++{
++	CANCELATION_POINT();
++	return sys_pwritev_nocancel(fd, iovp, len, ofs);
++}
++
++long sys_pwritev_nocancel(int fd, struct iovec* iovp, unsigned int len, long long ofs)
++{
++	// Linux takes the offset as two halves of a long; on 64-bit only the first counts
++	long ret = LINUX_SYSCALL(__NR_pwritev, fd, iovp, len, (unsigned long)ofs, (unsigned long)(ofs >> 32));
++	return ret < 0 ? errno_linux_to_bsd(ret) : ret;
++}
 diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c
 index b998456..513f2ed 100644
 --- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c

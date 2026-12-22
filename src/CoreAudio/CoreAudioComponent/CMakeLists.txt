@@ -28,11 +28,15 @@ set(component_sources
 	PublicUtility/CAHostTimeBase.cpp
 	PublicUtility/CAVectorUnit.cpp
 	AUPublic/OtherBases/AUEffectBase.cpp
+	AUPublic/OtherBases/AUMIDIBase.cpp
 	AUPublic/OtherBases/AUOutputBase.cpp
+	AUPublic/OtherBases/MusicDeviceBase.cpp
 	AUHAL.cpp
 	Converters.cpp
 	Effects.cpp
+	Instruments.cpp
 	Mixers.cpp
+	SoundBank.cpp
 	UnitSupport.cpp
 )
 

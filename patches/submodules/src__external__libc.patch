@@ -1,0 +1,54 @@
+diff --git a/sys/msgctl.c b/sys/msgctl.c
+index 32a1ba2..80e3ff8 100644
+--- a/sys/msgctl.c
++++ b/sys/msgctl.c
+@@ -20,6 +20,8 @@
+  * 
+  * @APPLE_LICENSE_HEADER_END@
+  */
++/* 64-bit programs never had the old structures: they get the system call itself */
++#ifndef __LP64__
+ #include <unistd.h>
+ #include <stdarg.h>
+ #include <sys/msg.h>
+@@ -103,3 +105,4 @@ msgctl(int msqid, int cmd, struct msqid_ds *ds)
+ 
+ 	return (rv);
+ }
++#endif
+diff --git a/sys/semctl.c b/sys/semctl.c
+index 494f3e0..bea33e7 100644
+--- a/sys/semctl.c
++++ b/sys/semctl.c
+@@ -20,6 +20,8 @@
+  * 
+  * @APPLE_LICENSE_HEADER_END@
+  */
++/* 64-bit programs never had the old structures: they get the system call itself */
++#ifndef __LP64__
+ #include <unistd.h>
+ #include <stdarg.h>
+ #include <sys/sem.h>
+@@ -120,3 +122,4 @@ semctl(int semid, int semnum, int cmd, ...)
+ 
+ 	return (rv);
+ }
++#endif
+diff --git a/sys/shmctl.c b/sys/shmctl.c
+index 952d484..6cdd795 100644
+--- a/sys/shmctl.c
++++ b/sys/shmctl.c
+@@ -20,6 +20,8 @@
+  * 
+  * @APPLE_LICENSE_HEADER_END@
+  */
++/* 64-bit programs never had the old structures: they get the system call itself */
++#ifndef __LP64__
+ #include <unistd.h>
+ #include <sys/shm.h>
+ 
+@@ -84,3 +86,4 @@ shmctl(int shmid, int cmd, struct shmid_ds *ds)
+ 
+ 	return (rv);
+ }
++#endif

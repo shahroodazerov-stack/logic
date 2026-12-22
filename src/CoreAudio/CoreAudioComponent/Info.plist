@@ -660,6 +660,50 @@
 			<key>version</key>
 			<integer>67072</integer>
 		</dict>
+		<dict>
+			<key>description</key>
+			<string>Plays samples from audio files, SoundFont and DLS banks</string>
+			<key>factoryFunction</key>
+			<string>SamplerUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: AUSampler</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>samp</string>
+			<key>tags</key>
+			<array>
+				<string>Synthesizer</string>
+			</array>
+			<key>type</key>
+			<string>aumu</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
+		<dict>
+			<key>description</key>
+			<string>Plays SoundFont and DLS banks on sixteen MIDI channels</string>
+			<key>factoryFunction</key>
+			<string>SynthUnitFactory</string>
+			<key>manufacturer</key>
+			<string>appl</string>
+			<key>name</key>
+			<string>Darling: DLSMusicDevice</string>
+			<key>sandboxSafe</key>
+			<true/>
+			<key>subtype</key>
+			<string>dls </string>
+			<key>tags</key>
+			<array>
+				<string>Synthesizer</string>
+			</array>
+			<key>type</key>
+			<string>aumu</string>
+			<key>version</key>
+			<integer>67072</integer>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>CoreAudio</string>
